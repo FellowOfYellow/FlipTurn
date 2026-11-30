@@ -349,7 +349,8 @@ function DriveSection() {
 
   return (
     <Section title="Google Drive">
-      <div className="max-w-xl space-y-3 rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200">
+      {/* Taps in this card never start the automatic sign-in renewal; its buttons do their own thing. */}
+      <div data-no-renew className="max-w-xl space-y-3 rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200">
         {status === 'local-only' ? (
           <p className="text-sm text-slate-600">
             Google sign-in isn't set up for this copy of FlipTurn yet, so data is saved on this device only.

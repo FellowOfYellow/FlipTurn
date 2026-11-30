@@ -49,6 +49,12 @@ export const googleClientId = import.meta.env.VITE_PREVIEW
 
 let scriptPromise: Promise<void> | null = null
 
+// Loads Google's sign-in script ahead of time, so a later tap can open the
+// sign-in window right away (browsers block windows opened too long after a tap).
+export function preloadGoogle(): void {
+  if (!isNativeApp && googleClientId) void loadScript().catch(() => {})
+}
+
 function loadScript(): Promise<void> {
   scriptPromise ??= new Promise((resolve, reject) => {
     const script = document.createElement('script')
@@ -69,10 +75,66 @@ export interface AccessToken {
   expiresAt: number
 }
 
+// The website keeps its one-hour token so a reload or reopening the app within
+// the hour doesn't ask again. It only opens Drive files FlipTurn made or was given.
+const TOKEN_KEY = 'flipturn.token'
+// How long to trust a token from the iOS app's silent renewal before asking
+// again. Asking is cheap: Google's iOS sign-in hands back the same token until
+// it is about to expire, then renews it in the background.
+const NATIVE_TOKEN_TRUST_MS = 4 * 60 * 1000
+
+function storeWebToken(token: AccessToken | null): void {
+  try {
+    if (token) localStorage.setItem(TOKEN_KEY, JSON.stringify(token))
+    else localStorage.removeItem(TOKEN_KEY)
+  } catch {
+    // Storage blocked; the coach just reconnects after a reload.
+  }
+}
+
+function storedWebToken(): AccessToken | null {
+  try {
+    const token = JSON.parse(localStorage.getItem(TOKEN_KEY) ?? 'null') as AccessToken | null
+    return token && typeof token.value === 'string' && typeof token.expiresAt === 'number' ? token : null
+  } catch {
+    return null
+  }
+}
+
+export function forgetToken(): void {
+  storeWebToken(null)
+}
+
+// Gets a usable token without showing anything, or null when the coach has to
+// tap to reconnect. In the iOS app, Google's sign-in renews itself for as long
+// as the coach stays signed in. A website without a server can't, so there it
+// only reuses the token saved from the last sign-in while it lasts.
+export async function silentToken(): Promise<AccessToken | null> {
+  if (isNativeApp) {
+    try {
+      const SocialLogin = await nativeLogin()
+      const { accessToken } = await SocialLogin.getAuthorizationCode({ provider: 'google' })
+      return accessToken ? { value: accessToken, expiresAt: Date.now() + NATIVE_TOKEN_TRUST_MS } : null
+    } catch {
+      return null
+    }
+  }
+  const token = storedWebToken()
+  if (token && token.expiresAt > Date.now() + 60_000) return token
+  storeWebToken(null)
+  return null
+}
+
 // Opens Google's consent popup (or reuses an earlier consent) and returns a
 // one-hour access token. Must be called from a tap or click.
 export async function requestAccessToken(): Promise<AccessToken> {
   if (isNativeApp) return requestNativeToken()
+  const token = await requestWebToken()
+  storeWebToken(token)
+  return token
+}
+
+async function requestWebToken(): Promise<AccessToken> {
   await loadScript()
   return new Promise((resolve, reject) => {
     const client = window.google!.accounts.oauth2.initTokenClient({
@@ -96,6 +158,7 @@ export async function requestAccessToken(): Promise<AccessToken> {
 }
 
 export function revokeToken(token: string): void {
+  storeWebToken(null)
   if (isNativeApp) {
     void import('@capgo/capacitor-social-login').then(({ SocialLogin }) => SocialLogin.logout({ provider: 'google' }))
     return

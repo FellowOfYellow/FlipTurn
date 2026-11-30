@@ -103,6 +103,7 @@ function SyncBanner() {
       </span>
       <button
         type="button"
+        data-no-renew
         onClick={() => void signIn()}
         disabled={status === 'connecting'}
         className="min-h-10 shrink-0 rounded-lg bg-brand-700 px-3 font-semibold text-white disabled:bg-slate-400"

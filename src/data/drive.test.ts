@@ -8,7 +8,7 @@ import { deleteClosetRecord, saveClosetRecord } from './closet'
 
 // A tiny in-memory Drive: one folder of named files, recording each upload.
 function fakeDrive({ ownedByMe, files }: { ownedByMe: boolean; files: Record<string, string> }) {
-  const store = new Map(Object.entries(files).map(([name, body], i) => [`id${i}`, { name, body }]))
+  const store = new Map(Object.entries(files).map(([name, body], i) => [`id${i}`, { name, body, version: 1 }]))
   const uploads: string[] = []
   const fetchMock = vi.fn(async (url: string, init: RequestInit = {}) => {
     const u = new URL(url)
@@ -17,16 +17,17 @@ function fakeDrive({ ownedByMe, files }: { ownedByMe: boolean; files: Record<str
     if (u.pathname.endsWith('/files') && init.method === 'POST') {
       const id = `id${store.size}`
       const name = /"name":"([^"]+)"/.exec(text)![1]
-      store.set(id, { name, body: '' })
+      store.set(id, { name, body: '', version: 1 })
       uploads.push(`create ${name}`)
       return json({ id })
     }
     if (u.pathname.endsWith('/files')) {
-      return json({ files: [...store].map(([id, f]) => ({ id, name: f.name })) })
+      return json({ files: [...store].map(([id, f]) => ({ id, name: f.name, modifiedTime: String(f.version) })) })
     }
     const id = u.pathname.split('/').pop()!
     if (init.method === 'PATCH') {
       store.get(id)!.body = text
+      store.get(id)!.version++
       uploads.push(`update ${store.get(id)!.name}`)
       return json({})
     }
@@ -34,7 +35,13 @@ function fakeDrive({ ownedByMe, files }: { ownedByMe: boolean; files: Record<str
     return new Response(store.get(id)!.body)
   })
   vi.stubGlobal('fetch', fetchMock)
-  return { uploads }
+  // Another coach saving a file from their own device.
+  const editByOtherCoach = (name: string, body: string) => {
+    const file = [...store.values()].find((f) => f.name === name)!
+    file.body = body
+    file.version++
+  }
+  return { uploads, fetchMock, editByOtherCoach }
 }
 
 afterEach(() => vi.unstubAllGlobals())
@@ -137,5 +144,25 @@ describe('DriveClient', () => {
     const next = await drive.push(local)
     expect(next.supplies[0].deleted).toBe(true)
     expect((await drive.pull()).supplies?.[0].deleted).toBe(true)
+  })
+})
+
+describe('hasRemoteChanges', () => {
+  it('reports a change only when another coach saved a data file since the last pull', async () => {
+    const { fetchMock, editByOtherCoach } = fakeDrive({ ownedByMe: false, files: allFiles() })
+    const drive = new DriveClient('token')
+    await drive.openTeamFolder('folder')
+    await drive.pull()
+    expect(await drive.hasRemoteChanges()).toBe(false)
+
+    const calls = fetchMock.mock.calls.length
+    expect(await drive.hasRemoteChanges()).toBe(false)
+    // The check is a single listing, not a read of every file.
+    expect(fetchMock.mock.calls.length).toBe(calls + 1)
+
+    editByOtherCoach('swimmers.json', fileContents(emptyData(), 'swimmers.json'))
+    expect(await drive.hasRemoteChanges()).toBe(true)
+    await drive.pull()
+    expect(await drive.hasRemoteChanges()).toBe(false)
   })
 })

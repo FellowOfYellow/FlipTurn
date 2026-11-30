@@ -89,6 +89,18 @@ tombstones), so two coaches editing at once don't overwrite each other.
 Changes save to the device immediately and sync to Drive about 1.5 seconds
 later; only files whose contents changed are uploaded.
 
+While the app is open and on screen, it checks Drive every 30 seconds for
+other coaches' changes (one listing request comparing each file's modified
+time) and reads the files only when one changed. It also checks when the app
+comes back to the foreground or the connection returns.
+
+Sign-in: in the iOS app, Google's native sign-in renews the Drive token in
+the background, so a coach stays signed in until they sign out. The website
+has no server to hold a refresh token, so it saves the one-hour token on the
+device (reloads within the hour don't ask again) and, once it expires, renews
+it on the coach's next tap; Google remembers the consent, so its window closes
+by itself. Taps in text fields and the Google Drive card never trigger it.
+
 The Google Sheet is a backup the coaches can read without the app. After each
 sync that changed something, the app builds an `.xlsx` (tabs: Swimmers,
 Coaches, Gear, Lent out, About) and uploads it over the sheet; Drive converts

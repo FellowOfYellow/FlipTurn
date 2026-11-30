@@ -51,6 +51,9 @@ export class DriveClient {
   private fileIds = new Map<string, string>()
   // What each file held when last read or written, so unchanged files are skipped.
   private lastSeen = new Map<string, string>()
+  // The data files' last-modified times as of the last pull, so a check for
+  // other coaches' changes can skip reading files that haven't changed.
+  private remoteStamp: string | null = null
   // What the backup sheet was last written with, minus its timestamp.
   private lastBackup: string | null = null
   backupError: string | null = null
@@ -74,10 +77,10 @@ export class DriveClient {
     return response
   }
 
-  private async list(query: string): Promise<{ id: string; name: string }[]> {
-    const params = new URLSearchParams({ q: query, fields: 'files(id,name)', spaces: 'drive', pageSize: '100' })
+  private async list(query: string): Promise<{ id: string; name: string; modifiedTime?: string }[]> {
+    const params = new URLSearchParams({ q: query, fields: 'files(id,name,modifiedTime)', spaces: 'drive', pageSize: '100' })
     const response = await this.request(`${API}/files?${params}`)
-    return ((await response.json()) as { files: { id: string; name: string }[] }).files
+    return ((await response.json()) as { files: { id: string; name: string; modifiedTime?: string }[] }).files
   }
 
   async getUser(): Promise<DriveUser> {
@@ -116,6 +119,7 @@ export class DriveClient {
     if (this.folderId !== folderId) {
       this.fileIds.clear()
       this.lastSeen.clear()
+      this.remoteStamp = null
       this.lastBackup = null
     }
     this.folderId = folderId
@@ -133,14 +137,26 @@ export class DriveClient {
   }
 
   // Re-listed on every pull so files another coach created are picked up.
-  private async refreshFileIds(): Promise<void> {
+  // Returns the data files' last-modified times as one string.
+  private async refreshFileIds(): Promise<string> {
+    const stamps: string[] = []
     for (const file of await this.list(`'${this.folderId}' in parents and trashed = false`)) {
       this.fileIds.set(file.name, file.id)
+      if (file.name in FILES) stamps.push(`${file.name}@${file.modifiedTime ?? ''}`)
     }
+    return stamps.sort().join('|')
+  }
+
+  // One small request: has any data file changed since the last pull? Our own
+  // saves count too, so the first check after a save reads the files once more.
+  async hasRemoteChanges(): Promise<boolean> {
+    if (!this.folderId) return false
+    return (await this.refreshFileIds()) !== this.remoteStamp
   }
 
   async pull(): Promise<Partial<AppData>> {
-    await this.refreshFileIds()
+    // Taken before reading, so a file changed mid-read is read again next check.
+    this.remoteStamp = await this.refreshFileIds()
     const data: Partial<AppData> = {}
     // Read the files side by side; one at a time made every sync wait on each
     // round trip in turn.

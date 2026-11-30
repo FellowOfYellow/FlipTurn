@@ -305,8 +305,13 @@ export function DataProvider({ children }: { children: ReactNode }) {
   // in so nothing is lost; forgetDevice skips the save.
   const signOut = useCallback(async () => {
     const drive = driveRef.current
-    const token = tokenRef.current
     window.clearTimeout(saveTimer.current)
+    if (drive?.folderId && !syncing.current && !(await ensureToken())) {
+      setStatus('error')
+      setError("Reconnect first so your latest changes are saved to Google Drive, then log out.")
+      return
+    }
+    const token = tokenRef.current
     if (drive?.folderId && token && !syncing.current) {
       syncing.current = true
       setStatus('syncing')
@@ -324,7 +329,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
       return
     }
     forgetDevice()
-  }, [forgetDevice])
+  }, [ensureToken, forgetDevice])
 
   // A coach who signed in before is reconnected when the app opens, without a
   // tap when Google allows it (always in the iOS app; within the hour on the web).

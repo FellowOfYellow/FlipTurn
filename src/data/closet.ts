@@ -1,3 +1,4 @@
+import { today } from './actions'
 import { bagUsage, summarizeGear, teamFinSizes } from './gear'
 import type { AppData, GearBag, ShoppingItem, SupplyItem } from './types'
 
@@ -12,7 +13,13 @@ export const saveClosetRecord =
   <K extends ClosetKey>(key: K, record: Draft<ClosetRecord[K]>) =>
   (data: AppData): AppData => {
     const list = (data[key] ?? []) as ClosetRecord[K][]
-    const stamped = { ...record, updatedAt: Date.now() } as ClosetRecord[K]
+    let stamped = { ...record, updatedAt: Date.now() } as ClosetRecord[K]
+    // A bag that changes hands hasn't been given to the new swimmer yet.
+    if (key === 'bags') {
+      const bag = stamped as GearBag
+      const before = list.find((r) => r.id === record.id) as GearBag | undefined
+      if (!bag.swimmerId || (before && before.swimmerId !== bag.swimmerId)) stamped = { ...bag, givenOn: null } as ClosetRecord[K]
+    }
     const next = list.some((r) => r.id === record.id) ? list.map((r) => (r.id === record.id ? stamped : r)) : [...list, stamped]
     return { ...data, [key]: next }
   }
@@ -25,7 +32,34 @@ export const deleteClosetRecord =
   })
 
 export function newBag(): Draft<GearBag> {
-  return { id: crypto.randomUUID(), number: '', swimmerId: null, finSize: '', finNumber: '', paddleSize: '', paddleNumber: '', kickboard: false, pullBuoy: false, notes: '' }
+  return { id: crypto.randomUUID(), number: '', swimmerId: null, finSize: '', finNumber: '', paddleSize: '', paddleNumber: '', kickboard: false, pullBuoy: false, givenOn: null, notes: '' }
+}
+
+const changeBag =
+  (id: string, change: Partial<GearBag>) =>
+  (data: AppData): AppData => ({
+    ...data,
+    bags: (data.bags ?? []).map((b) => (b.id === id ? { ...b, ...change, updatedAt: Date.now() } : b)),
+  })
+
+// The coach handed the bag to its swimmer, so it moves to Lent out.
+export const giveBag = (id: string, givenOn: string = today()) => changeBag(id, { givenOn })
+
+// The swimmer brought the bag back: it's free for the next swimmer.
+export const returnBag = (id: string) => changeBag(id, { givenOn: null, swimmerId: null })
+
+// Bags with a current swimmer, split into handed over (lent out) and not yet.
+export function bagsBySwimmerState(data: AppData): { toGive: GearBag[]; given: GearBag[] } {
+  const live = new Set(data.swimmers.filter((s) => !s.deleted).map((s) => s.id))
+  const assigned = sortBags(data.bags ?? []).filter((b) => b.swimmerId && live.has(b.swimmerId))
+  return { toGive: assigned.filter((b) => !b.givenOn), given: assigned.filter((b) => b.givenOn) }
+}
+
+// "Fins 9 #11 · Paddles M #21 · Kickboard · Pull buoy"
+export function bagContents(b: GearBag): string {
+  const fins = [b.finSize && `size ${b.finSize}`, b.finNumber && `#${b.finNumber}`].filter(Boolean).join(' ')
+  const paddles = [b.paddleSize, b.paddleNumber && `#${b.paddleNumber}`].filter(Boolean).join(' ')
+  return [fins && `Fins ${fins}`, paddles && `Paddles ${paddles}`, b.kickboard && 'Kickboard', b.pullBuoy && 'Pull buoy'].filter(Boolean).join(' · ')
 }
 
 export function newSupply(): Draft<SupplyItem> {

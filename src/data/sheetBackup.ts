@@ -98,10 +98,10 @@ export function backupTables(data: AppData, now = new Date()): Table[] {
     {
       name: 'Gear bags',
       rows: [
-        ['Bag', 'Swimmer', 'Fin size', 'Fin number', 'Paddle size', 'Paddle number', 'Kickboard', 'Pull buoy', 'Missing', 'Notes'],
+        ['Bag', 'Swimmer', 'Fin size', 'Fin number', 'Paddle size', 'Paddle number', 'Kickboard', 'Pull buoy', 'Given', 'Missing', 'Notes'],
         ...sortBags(data.bags ?? []).map((b) => [
           b.number, b.swimmerId ? swimmerName.get(b.swimmerId) ?? '' : '', b.finSize, b.finNumber, b.paddleSize,
-          b.paddleNumber, yesNo(Boolean(b.kickboard)), yesNo(Boolean(b.pullBuoy)), missingPieces(b).join(', '), b.notes,
+          b.paddleNumber, yesNo(Boolean(b.kickboard)), yesNo(Boolean(b.pullBuoy)), b.givenOn ?? '', missingPieces(b).join(', '), b.notes,
         ]),
       ],
     },

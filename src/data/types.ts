@@ -149,6 +149,9 @@ export interface GearBag extends SyncedRecord {
   // Missing on bags saved before these were added; treat as false.
   kickboard?: boolean
   pullBuoy?: boolean
+  // The day the coach handed the bag to its swimmer; null or missing until
+  // then. A handed-over bag shows under Lent out.
+  givenOn?: string | null
   notes: string
 }
 

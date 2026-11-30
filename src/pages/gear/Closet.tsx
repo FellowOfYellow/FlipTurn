@@ -1,6 +1,8 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { Button, EmptyState, Field, Section, Sheet, inputClass } from '../../components/ui'
+import { formatDate } from '../../lib/format'
 import {
+  bagContents,
   deleteClosetRecord,
   missingPieces,
   newBag,
@@ -75,8 +77,13 @@ export function GearBags() {
   const [query, setQuery] = useState('')
   const swimmers = new Map(data.swimmers.filter((s) => !s.deleted).map((s) => [s.id, s]))
   const all = sortBags(data.bags ?? [])
+  // Handed-over bags live under Lent out until they come back; a search still
+  // finds them so they can be edited.
+  const isOut = (b: GearBag) => Boolean(b.givenOn && b.swimmerId && swimmers.has(b.swimmerId))
+  const outCount = all.filter(isOut).length
   const bags = all.filter((b) => {
     const who = b.swimmerId && swimmers.get(b.swimmerId)
+    if (!query && isOut(b)) return false
     return `${b.number} ${who ? swimmerLabel(who) : ''} ${b.notes}`.toLowerCase().includes(query.toLowerCase())
   })
   const isNew = editing && !all.some((b) => b.id === editing.id)
@@ -87,7 +94,7 @@ export function GearBags() {
   return (
     <Section
       title="Gear bags"
-      subtitle={`${all.length} of ${bagTotal} bag${bagTotal === 1 ? '' : 's'} packed${missingCount ? ` · ${missingCount} missing something` : ''}`}
+      subtitle={`${all.length} of ${bagTotal} bag${bagTotal === 1 ? '' : 's'} packed${outCount ? ` · ${outCount} lent out` : ''}${missingCount ? ` · ${missingCount} missing something` : ''}`}
       action={
         <Button variant="secondary" disabled={bagRoom < 1} onClick={() => setEditing(newBag())}>
           Add bag
@@ -105,19 +112,17 @@ export function GearBags() {
       {all.length > 6 && <input className={`${inputClass} mb-3`} placeholder="Search bag number, swimmer or notes" value={query} onChange={(e) => setQuery(e.target.value)} />}
       {all.length === 0 ? (
         <EmptyState>No gear bags yet. Add one, or import your gear spreadsheet.</EmptyState>
+      ) : bags.length === 0 && !query ? (
+        <EmptyState>Every bag is lent out. They come back here when marked Returned.</EmptyState>
       ) : (
         <ul className="grid gap-2 md:grid-cols-2">
           {bags.map((b) => {
             const who = b.swimmerId ? swimmers.get(b.swimmerId) : null
-            const fins = [b.finSize && `size ${b.finSize}`, b.finNumber && `#${b.finNumber}`].filter(Boolean).join(' ')
-            const paddles = [b.paddleSize, b.paddleNumber && `#${b.paddleNumber}`].filter(Boolean).join(' ')
             return (
               <Row
                 key={b.id}
                 title={`Bag ${b.number || '?'}${who ? ` · ${swimmerLabel(who)}` : ''}`}
-                detail={[fins && `Fins ${fins}`, paddles && `Paddles ${paddles}`, b.kickboard && 'Kickboard', b.pullBuoy && 'Pull buoy']
-                  .filter(Boolean)
-                  .join(' · ')}
+                detail={[bagContents(b), who && (b.givenOn ? `Given ${formatDate(b.givenOn)}` : 'Not handed out yet')].filter(Boolean).join(' · ')}
                 notes={b.notes}
                 missing={missingPieces(b)}
                 onClick={() => setEditing(b)}

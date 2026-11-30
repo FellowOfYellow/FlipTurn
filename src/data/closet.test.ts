@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { lendGear, setGearQuantity } from './actions'
-import { missingPieces, newBag, overLimit, saveClosetRecord } from './closet'
+import { bagsBySwimmerState, giveBag, missingPieces, newBag, overLimit, returnBag, saveClosetRecord } from './closet'
+import { withSwimmerDefaults } from './merge'
 import { summarizeGear } from './gear'
 import { emptyData } from './localStore'
 
@@ -50,5 +51,35 @@ describe('gear bags and inventory limits', () => {
       'Missing fin number',
       'Missing paddle number',
     ])
+  })
+})
+
+describe('handing out gear bags', () => {
+  it('moves a bag to lent out when given and frees it when returned', () => {
+    const start = setup()
+    const bag = start.bag
+    let data = start.data
+    data = { ...data, swimmers: [withSwimmerDefaults({ id: 's1', updatedAt: 1, firstName: 'Ana', lastName: '', active: true })] }
+    data = saveClosetRecord('bags', { ...bag, swimmerId: 's1' })(data)
+    expect(bagsBySwimmerState(data).toGive.map((b) => b.id)).toEqual([bag.id])
+
+    data = giveBag(bag.id, '2026-11-30')(data)
+    expect(bagsBySwimmerState(data)).toMatchObject({ toGive: [], given: [{ id: bag.id, givenOn: '2026-11-30' }] })
+
+    data = returnBag(bag.id)(data)
+    expect(data.bags[0]).toMatchObject({ swimmerId: null, givenOn: null })
+    expect(bagsBySwimmerState(data)).toEqual({ toGive: [], given: [] })
+  })
+
+  it('clears the given date when the bag goes to someone else', () => {
+    const start = setup()
+    const bag = start.bag
+    let data = start.data
+    data = saveClosetRecord('bags', { ...bag, swimmerId: 's1' })(data)
+    data = giveBag(bag.id, '2026-11-30')(data)
+    data = saveClosetRecord('bags', { ...data.bags[0], notes: 'Torn strap' })(data)
+    expect(data.bags[0].givenOn).toBe('2026-11-30')
+    data = saveClosetRecord('bags', { ...data.bags[0], swimmerId: 's2' })(data)
+    expect(data.bags[0].givenOn).toBeNull()
   })
 })

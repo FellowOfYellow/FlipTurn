@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import { Avatar, Button, EmptyState, PageHeader, Section, Sheet, Stepper, inputClass } from '../components/ui'
 import { formatDate } from '../lib/format'
 import { lendGear, returnLoan, setGearQuantity } from '../data/actions'
+import { bagContents, bagsBySwimmerState, giveBag, returnBag } from '../data/closet'
 import { useData } from '../data/DataProvider'
 import {
   activeSwimmers,
@@ -14,7 +15,7 @@ import {
   teamFinSizes,
   type GearSummary,
 } from '../data/gear'
-import type { GearType, Swimmer } from '../data/types'
+import type { GearBag, GearType, Swimmer } from '../data/types'
 import { GearBags, ShoppingList, Supplies } from './gear/Closet'
 import ImportSheet from './gear/ImportSheet'
 
@@ -120,7 +121,8 @@ export default function GearPage() {
         </div>
       </Section>
 
-      <LentOut swimmers={data.swimmers} onReturn={(id) => update(returnLoan(id))} />
+      <BagsToHandOut />
+      <LentOut swimmers={data.swimmers} onReturn={(id) => update(returnLoan(id))} onReturnBag={(id) => update(returnBag(id))} />
       <GearBags />
       <Supplies />
       <ShoppingList onOpenGear={(type) => setEditing(summaries.find((s) => s.info.type === type) ?? null)} />
@@ -367,37 +369,84 @@ function LendSheet({
   )
 }
 
-function LentOut({ swimmers, onReturn }: { swimmers: Swimmer[]; onReturn: (loanId: string) => void }) {
+// Bags with a swimmer assigned that haven't been handed over yet. "Gave bag"
+// marks it handed over, which moves it to Lent out.
+function BagsToHandOut() {
+  const { data, update } = useData()
+  const { toGive } = bagsBySwimmerState(data)
+  if (toGive.length === 0) return null
+  const byId = new Map(data.swimmers.map((s) => [s.id, s]))
+  return (
+    <Section title="Bags to hand out" subtitle={`${toGive.length} bag${toGive.length === 1 ? '' : 's'} assigned but not given yet`}>
+      <ul className="grid gap-2 md:grid-cols-2">
+        {toGive.map((b) => {
+          const s = byId.get(b.swimmerId!)!
+          return (
+            <li key={b.id} className="flex items-center gap-3 rounded-2xl bg-white p-3 shadow-sm ring-1 ring-slate-200">
+              <Avatar id={s.id} name={`${s.firstName} ${s.lastName}`} />
+              <div className="min-w-0 flex-1">
+                <div className="font-semibold">
+                  {s.firstName} {s.lastName}
+                </div>
+                <div className="text-sm text-slate-500">
+                  Bag {b.number || '?'}
+                  {bagContents(b) && ` · ${bagContents(b)}`}
+                </div>
+              </div>
+              <Button onClick={() => update(giveBag(b.id))}>Gave bag</Button>
+            </li>
+          )
+        })}
+      </ul>
+    </Section>
+  )
+}
+
+function LentOut({ swimmers, onReturn, onReturnBag }: { swimmers: Swimmer[]; onReturn: (loanId: string) => void; onReturnBag: (bagId: string) => void }) {
   const { data } = useData()
   const [query, setQuery] = useState('')
   const loans = openLoans(data.loans)
+  const { given } = bagsBySwimmerState(data)
   const gearById = new Map(data.gear.map((g) => [g.id, g]))
   const byId = new Map(swimmers.map((s) => [s.id, s]))
 
-  const bySwimmer = new Map<string, typeof loans>()
-  for (const loan of loans) bySwimmer.set(loan.swimmerId, [...(bySwimmer.get(loan.swimmerId) ?? []), loan])
+  const bySwimmer = new Map<string, { items: typeof loans; bags: GearBag[] }>()
+  const groupFor = (id: string) => bySwimmer.get(id) ?? bySwimmer.set(id, { items: [], bags: [] }).get(id)!
+  for (const loan of loans) groupFor(loan.swimmerId).items.push(loan)
+  for (const bag of given) groupFor(bag.swimmerId!).bags.push(bag)
+  const total = loans.length + given.length
   const groups = [...bySwimmer]
-    .map(([swimmerId, items]) => ({ swimmer: byId.get(swimmerId), items }))
+    .map(([swimmerId, { items, bags }]) => ({ swimmer: byId.get(swimmerId), items, bags }))
     .filter((g) => g.swimmer && !g.swimmer.deleted)
     .filter((g) => `${g.swimmer!.firstName} ${g.swimmer!.lastName}`.toLowerCase().includes(query.toLowerCase()))
     .sort((a, b) => a.swimmer!.lastName.localeCompare(b.swimmer!.lastName))
 
   return (
-    <Section title="Lent out" subtitle={`${loans.length} item${loans.length === 1 ? '' : 's'} with swimmers`}>
-      {loans.length > 0 && (
+    <Section title="Lent out" subtitle={`${total} item${total === 1 ? '' : 's'} with swimmers`}>
+      {total > 0 && (
         <input className={`${inputClass} mb-3`} placeholder="Search by swimmer" value={query} onChange={(e) => setQuery(e.target.value)} />
       )}
       {groups.length === 0 ? (
-        <EmptyState>{loans.length === 0 ? 'No gear is lent out right now.' : 'No swimmers match that search.'}</EmptyState>
+        <EmptyState>{total === 0 ? 'No gear is lent out right now.' : 'No swimmers match that search.'}</EmptyState>
       ) : (
         <ul className="space-y-3">
-          {groups.map(({ swimmer, items }) => (
+          {groups.map(({ swimmer, items, bags }) => (
             <li key={swimmer!.id} className="rounded-2xl bg-white p-3 shadow-sm ring-1 ring-slate-200">
               <div className="mb-2 flex items-center gap-3">
                 <Avatar id={swimmer!.id} name={`${swimmer!.firstName} ${swimmer!.lastName}`} />
                 <span className="font-semibold">{swimmer!.firstName} {swimmer!.lastName}</span>
               </div>
               <ul className="divide-y divide-slate-100">
+                {bags.map((bag) => (
+                  <li key={bag.id} className="flex items-center justify-between gap-3 py-1.5">
+                    <div>
+                      <div className="text-sm font-medium">Gear bag {bag.number || '?'}</div>
+                      {bagContents(bag) && <div className="text-xs text-slate-500">{bagContents(bag)}</div>}
+                      <div className="text-xs text-slate-500">Since {formatDate(bag.givenOn!)}</div>
+                    </div>
+                    <Button variant="secondary" onClick={() => onReturnBag(bag.id)}>Returned</Button>
+                  </li>
+                ))}
                 {items.map((loan) => {
                   const item = gearById.get(loan.itemId)
                   return (

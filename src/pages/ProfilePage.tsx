@@ -112,6 +112,14 @@ export default function ProfilePage() {
         <a className="underline" href="https://fellowofyellow.github.io/FlipTurn/privacy.html" target="_blank" rel="noreferrer">
           Privacy policy
         </a>
+        {' · '}
+        <a className="underline" href="https://fellowofyellow.github.io/FlipTurn/terms.html" target="_blank" rel="noreferrer">
+          Terms of use
+        </a>
+        {' · '}
+        <a className="underline" href="https://github.com/FellowOfYellow/FlipTurn/issues" target="_blank" rel="noreferrer">
+          Support
+        </a>
       </p>
 
       {editing && (

@@ -5,7 +5,7 @@
 import { zipSync, strToU8 } from 'fflate'
 import { yearsCoaching } from './actions'
 import { missingPieces, sortBags, sortShopping, sortSupplies } from './closet'
-import { describeItem, summarizeGear, teamFinSizes } from './gear'
+import { describeItem, orderLines, summarizeGear, teamFinSizes } from './gear'
 import { RELAY_SLOTS, type AppData } from './types'
 import { liveWorkouts, sortWorkouts, workoutBlocks, workoutTags } from './workouts'
 
@@ -116,6 +116,7 @@ export function backupTables(data: AppData, now = new Date()): Table[] {
       name: 'Shopping list',
       rows: [
         ['Item', 'Size', 'Quantity', 'Bought', 'Notes'],
+        ...orderLines(gear).map((l) => [l.label, l.size ?? '', l.quantity, '', 'To order']),
         ...sortShopping(data.shopping ?? []).map((i) => [i.item, i.size, i.quantity ?? '', yesNo(i.done), i.notes]),
       ],
     },

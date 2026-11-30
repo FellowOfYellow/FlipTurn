@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { lendGear, returnLoan, saveSwimmer, setGearQuantity } from './actions'
-import { orderListText, summarizeGear } from './gear'
+import { orderLines, orderListText, summarizeGear } from './gear'
 import { emptyData } from './localStore'
 import { mergeRecords, withSwimmerDefaults } from './merge'
 import type { AppData, Swimmer } from './types'
@@ -75,5 +75,23 @@ describe('mergeRecords', () => {
       [{ id: '1', updatedAt: 9, v: 'new' }, { id: '3', updatedAt: 1, v: 'only-b' }],
     )
     expect(merged.map((r) => r.v).sort()).toEqual(['new', 'only-a', 'only-b'])
+  })
+})
+
+describe('orderLines', () => {
+  it('lists one row per size with something to order, skipping zeros', () => {
+    const data = build(
+      saveSwimmer(swimmer('a', { finSize: '9', paddleSize: 'S' })),
+      saveSwimmer(swimmer('b', { finSize: '10', paddleSize: 'S' })),
+      setGearQuantity('fins:10', 1),
+      setGearQuantity('kickboard', 2),
+      setGearQuantity('pullBuoy', 2),
+      setGearQuantity('gearBag', 2),
+    )
+    const lines = orderLines(summarizeGear(data.gear, data.swimmers, data.loans))
+    expect(lines.map((l) => [l.label, l.size, l.quantity])).toEqual([
+      ['Paddles', 'S', 2],
+      ['Fins', '9', 1],
+    ])
   })
 })

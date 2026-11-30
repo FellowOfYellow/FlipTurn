@@ -187,15 +187,25 @@ export function summarizeGear(
   })
 }
 
+export interface OrderLine {
+  itemId: string
+  type: GearType
+  label: string
+  size: string | null
+  quantity: number
+}
+
+// Every line with something to order, as one row per size.
+export function orderLines(summaries: GearSummary[]): OrderLine[] {
+  return summaries.flatMap((summary) =>
+    summary.lines
+      .filter((line) => line.toOrder > 0)
+      .map((line) => ({ itemId: line.itemId, type: summary.info.type, label: summary.info.label, size: line.size, quantity: line.toOrder })),
+  )
+}
+
 export function orderListText(summaries: GearSummary[], schoolName: string): string {
-  const lines: string[] = []
-  for (const summary of summaries) {
-    for (const line of summary.lines) {
-      if (line.toOrder === 0) continue
-      const name = line.size ? `${summary.info.label}, size ${line.size}` : summary.info.label
-      lines.push(`${name}: ${line.toOrder}`)
-    }
-  }
+  const lines = orderLines(summaries).map((l) => `${l.size ? `${l.label}, size ${l.size}` : l.label}: ${l.quantity}`)
   if (lines.length === 0) return 'Nothing to order.'
   const title = schoolName ? `${schoolName} swim gear order` : 'Swim gear order'
   return [title, '', ...lines].join('\n')

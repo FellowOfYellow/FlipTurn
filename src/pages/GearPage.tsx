@@ -2,13 +2,12 @@ import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Avatar, Button, EmptyState, PageHeader, Section, Sheet, Stepper, inputClass } from '../components/ui'
 import { formatDate } from '../lib/format'
-import { lendGear, returnLoan, setGearQuantity } from '../data/actions'
+import { returnLoan, setGearQuantity } from '../data/actions'
 import { bagContents, bagsBySwimmerState, giveBag, returnBag } from '../data/closet'
 import { useData } from '../data/DataProvider'
 import {
   activeSwimmers,
   describeItem,
-  gearItemId,
   openLoans,
   orderListText,
   summarizeGear,
@@ -31,7 +30,6 @@ export default function GearPage() {
   const { data, update } = useData()
   const summaries = useMemo(() => summarizeGear(data.gear, data.swimmers, data.loans, teamFinSizes(data), data.bags ?? []), [data])
   const [editing, setEditing] = useState<GearSummary | null>(null)
-  const [lending, setLending] = useState(false)
   const [importing, setImporting] = useState(false)
   const [copied, setCopied] = useState(false)
   const [showOrder, setShowOrder] = useState(false)
@@ -52,7 +50,7 @@ export default function GearPage() {
 
   return (
     <>
-      <PageHeader title="Gear" action={<Button onClick={() => setLending(true)}>Lend gear</Button>} />
+      <PageHeader title="Gear" />
       <div className="px-4 pb-4 md:px-8">
         <Button variant="secondary" onClick={() => setImporting(true)}>
           Import spreadsheet
@@ -147,17 +145,6 @@ export default function GearPage() {
           />
         </Sheet>
       )}
-      {lending && (
-        <LendSheet
-          swimmers={activeSwimmers(data.swimmers)}
-          summaries={summaries}
-          onLend={(swimmerId, itemIds) => {
-            update(lendGear(swimmerId, itemIds))
-            setLending(false)
-          }}
-          onClose={() => setLending(false)}
-        />
-      )}
     </>
   )
 }
@@ -226,151 +213,6 @@ function InventorySheet({
   )
 }
 
-function LendSheet({
-  swimmers,
-  summaries,
-  onLend,
-  onClose,
-}: {
-  swimmers: Swimmer[]
-  summaries: GearSummary[]
-  onLend: (swimmerId: string, itemIds: string[]) => void
-  onClose: () => void
-}) {
-  const [swimmerId, setSwimmerId] = useState<string | null>(null)
-  const [query, setQuery] = useState('')
-  const [picked, setPicked] = useState<Record<string, string | null>>({})
-  const swimmer = swimmers.find((s) => s.id === swimmerId)
-
-  const available = (type: GearType, size: string | null) => {
-    const line = summaries.find((g) => g.info.type === type)!.lines.find((l) => l.size === size)
-    return line ? line.available : 0
-  }
-
-  const choose = (s: Swimmer) => {
-    setSwimmerId(s.id)
-    // Start with their recorded sizes, skipping anything with none in the bin.
-    const next: Record<string, string | null> = {}
-    for (const { info } of summaries) {
-      const size = info.sizes ? (info.swimmerSize?.(s) ?? null) : null
-      if (info.sizes ? size === null || available(info.type, size) > 0 : available(info.type, null) > 0) {
-        next[info.type] = size
-      }
-    }
-    setPicked(next)
-  }
-
-  const selected = summaries.filter(
-    ({ info }) => info.type in picked && (!info.sizes || picked[info.type]) && available(info.type, picked[info.type] ?? null) > 0,
-  )
-  const itemIds = selected.map(({ info }) => gearItemId(info.type, picked[info.type] ?? null))
-
-  const sorted = swimmers
-    .filter((s) => `${s.firstName} ${s.lastName}`.toLowerCase().includes(query.toLowerCase()))
-    .sort((a, b) => a.lastName.localeCompare(b.lastName))
-
-  return (
-    <Sheet
-      title={swimmer ? `Lend to ${swimmer.firstName} ${swimmer.lastName}` : 'Lend gear'}
-      onClose={onClose}
-      footer={
-        swimmer && (
-          <>
-            <Button variant="secondary" onClick={() => setSwimmerId(null)}>Back</Button>
-            <Button className="flex-1" disabled={itemIds.length === 0} onClick={() => onLend(swimmer.id, itemIds)}>
-              Lend {itemIds.length} item{itemIds.length === 1 ? '' : 's'}
-            </Button>
-          </>
-        )
-      }
-    >
-      {!swimmer ? (
-        swimmers.length === 0 ? (
-          <EmptyState>
-            No active swimmers yet. <Link className="font-semibold text-brand-700 underline" to="/swimmers" onClick={onClose}>Add swimmers</Link> first.
-          </EmptyState>
-        ) : (
-          <>
-            <input className={`${inputClass} mb-3`} placeholder="Search swimmers" value={query} onChange={(e) => setQuery(e.target.value)} />
-            <ul className="divide-y divide-slate-100">
-              {sorted.map((s) => (
-                <li key={s.id}>
-                  <button type="button" onClick={() => choose(s)} className="flex w-full items-center gap-3 py-2 text-left">
-                    <Avatar id={s.id} name={`${s.firstName} ${s.lastName}`} />
-                    <span className="font-medium">{s.firstName} {s.lastName}</span>
-                    <span className="ml-auto text-xs text-slate-500">{s.level}</span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          </>
-        )
-      ) : (
-        <ul className="space-y-4">
-          {summaries.map(({ info, lines }) => {
-            const on = info.type in picked
-            const size = picked[info.type] ?? null
-            const inBin = info.sizes && !size ? null : available(info.type, size)
-            // Unsized gear with none left can't be ticked; sized gear can, to pick another size.
-            const noneAtAll = info.sizes ? lines.every((l) => l.available <= 0) : inBin === 0
-            return (
-              <li key={info.type} className="rounded-2xl p-3 ring-1 ring-slate-200">
-                <label className="flex min-h-11 items-center gap-3">
-                  <input
-                    type="checkbox"
-                    className="size-5 accent-brand-700"
-                    checked={on}
-                    disabled={noneAtAll}
-                    onChange={(e) =>
-                      setPicked((p) => {
-                        const next = { ...p }
-                        if (e.target.checked) next[info.type] = info.sizes ? (info.swimmerSize?.(swimmer) ?? null) : null
-                        else delete next[info.type]
-                        return next
-                      })
-                    }
-                  />
-                  <span className={`font-medium ${noneAtAll ? 'text-slate-400' : ''}`}>{info.label}</span>
-                  {noneAtAll ? (
-                    <span className="ml-auto text-xs font-semibold text-amber-700">None in the bin</span>
-                  ) : (
-                    on &&
-                    inBin !== null && (
-                      <span className={`ml-auto text-xs ${inBin > 0 ? 'text-slate-500' : 'font-semibold text-amber-700'}`}>
-                        {inBin > 0 ? `${inBin} in the bin` : `No size ${size} in the bin`}
-                      </span>
-                    )
-                  )}
-                </label>
-                {on && info.sizes && (
-                  <div className="mt-2 flex flex-wrap gap-2">
-                    {info.sizes.map((option) => (
-                      <button
-                        key={option}
-                        type="button"
-                        onClick={() => setPicked((p) => ({ ...p, [info.type]: option }))}
-                        aria-pressed={size === option}
-                        className={`min-h-10 min-w-10 rounded-lg px-2 text-sm font-semibold ring-1 ${
-                          size === option ? 'bg-brand-700 text-white ring-brand-700' : 'bg-white ring-slate-300'
-                        }`}
-                      >
-                        {option}
-                      </button>
-                    ))}
-                    {!size && <p className="w-full text-xs text-amber-700">Pick a size.</p>}
-                  </div>
-                )}
-              </li>
-            )
-          })}
-        </ul>
-      )}
-    </Sheet>
-  )
-}
-
-// Bags with a swimmer assigned that haven't been handed over yet. "Gave bag"
-// marks it handed over, which moves it to Lent out.
 function BagsToHandOut() {
   const { data, update } = useData()
   const { toGive } = bagsBySwimmerState(data)

@@ -13,9 +13,10 @@ import {
   sortShopping,
   sortSupplies,
 } from '../../data/closet'
+import { assignToBag, exactBagsFor, isExact, isFreeBag, recommendSwimmers, swimmerNeeds, swimmersWithoutBags, type BagMatch } from '../../data/bagMatch'
 import { useData } from '../../data/DataProvider'
 import { gearItemId, teamFinSizes } from '../../data/gear'
-import { PADDLE_SIZES, type GearBag, type ShoppingItem, type SupplyItem } from '../../data/types'
+import { PADDLE_SIZES, type GearBag, type ShoppingItem, type SupplyItem, type Swimmer } from '../../data/types'
 
 type Draft<T> = Omit<T, 'updatedAt'>
 
@@ -99,6 +100,7 @@ export function GearBags() {
             : `All ${bagTotal} gear bags are in use. To add another, raise the Gear bags total in Inventory above.`}
         </p>
       )}
+      <SwimmersWithoutBags bags={all} onOpenBag={setEditing} />
       {all.length > 6 && <input className={`${inputClass} mb-3`} placeholder="Search bag number, swimmer or notes" value={query} onChange={(e) => setQuery(e.target.value)} />}
       {all.length === 0 ? (
         <EmptyState>No gear bags yet. Add one, or import your gear spreadsheet.</EmptyState>
@@ -137,6 +139,7 @@ export function GearBags() {
           }
         >
           <BagForm bag={editing} onChange={setEditing} />
+          {isFreeBag(data, editing) && <Recommendations bag={editing} onPick={(m) => setEditing(assignToBag(editing, m))} />}
           {blocked.length > 0 && (
             <p className="mt-3 rounded-xl bg-red-50 p-3 text-sm text-red-800">
               Not enough {blocked.join(', ')} in Inventory. Pick something else, or raise the total in Inventory first.
@@ -145,6 +148,126 @@ export function GearBags() {
         </Sheet>
       )}
     </Section>
+  )
+}
+
+const PIECE = { fins: 'fins', paddles: 'paddles' } as const
+
+function needsText(s: Swimmer): string {
+  const needs = swimmerNeeds(s)
+  const part = (label: string, size: string | null) => (size === null ? `Own ${label.toLowerCase()}` : size ? `${label} ${size}` : `${label} size unknown`)
+  return [part('Fins', needs.fins), part('Paddles', needs.paddles)].join(' · ')
+}
+
+// Active swimmers with no bag, what they need, and the free bags that already
+// fit them. Tapping a bag opens it with its recommendations.
+function SwimmersWithoutBags({ bags, onOpenBag }: { bags: GearBag[]; onOpenBag: (bag: GearBag) => void }) {
+  const { data } = useData()
+  const [open, setOpen] = useState(false)
+  const waiting = swimmersWithoutBags(data)
+  if (waiting.length === 0) return null
+  const freeCount = bags.filter((b) => isFreeBag(data, b)).length
+  return (
+    <div className="mb-4 rounded-2xl bg-amber-50 p-3 ring-1 ring-amber-200">
+      <button type="button" className="flex min-h-11 w-full items-center justify-between gap-3 text-left" onClick={() => setOpen(!open)} aria-expanded={open}>
+        <span>
+          <span className="block font-semibold text-amber-900">
+            {waiting.length} swimmer{waiting.length === 1 ? '' : 's'} without a bag
+          </span>
+          <span className="block text-sm text-amber-800">
+            {freeCount} bag{freeCount === 1 ? '' : 's'} with nobody in {freeCount === 1 ? 'it' : 'them'}. Tap a bag to see who fits.
+          </span>
+        </span>
+        <span aria-hidden className="text-amber-900">{open ? '▲' : '▼'}</span>
+      </button>
+      {open && (
+        <ul className="mt-2 grid gap-2 md:grid-cols-2">
+          {waiting.map((s) => {
+            const fits = exactBagsFor(data, s, bags)
+            return (
+              <li key={s.id} className="rounded-xl bg-white px-3 py-2 shadow-sm ring-1 ring-slate-200">
+                <span className="block font-medium">{swimmerLabel(s)}</span>
+                <span className="block text-sm text-slate-500">{needsText(s)}</span>
+                {s.gearNotes && <span className="block whitespace-pre-wrap text-xs text-amber-800">{s.gearNotes}</span>}
+                {fits.length > 0 && (
+                  <span className="mt-1 flex flex-wrap items-center gap-1 text-xs text-slate-600">
+                    Fits:
+                    {fits.map((b) => (
+                      <button key={b.id} type="button" onClick={() => onOpenBag(b)} className="min-h-8 rounded-full bg-emerald-50 px-3 font-medium text-emerald-800 ring-1 ring-emerald-200 hover:bg-emerald-100">
+                        Bag {b.number || '?'}
+                      </button>
+                    ))}
+                  </span>
+                )}
+              </li>
+            )
+          })}
+        </ul>
+      )}
+    </div>
+  )
+}
+
+function swapText(m: BagMatch): string[] {
+  return m.swaps.map((s) => {
+    const what = s.from ? `Switch ${PIECE[s.piece]} ${s.from} → ${s.to}` : `Add ${PIECE[s.piece]} ${s.to}`
+    return s.inCloset ? what : `${what} (none free in the closet)`
+  })
+}
+
+// Swimmers without a bag who fit this one, best first. Picking one puts them
+// in the bag and makes any switch the closet can cover; Save keeps it.
+function Recommendations({ bag, onPick }: { bag: Draft<GearBag>; onPick: (match: BagMatch) => void }) {
+  const { data } = useData()
+  const [showAll, setShowAll] = useState(false)
+  const matches = recommendSwimmers(data, bag)
+  if (matches.length === 0) return <p className="mt-4 text-sm text-slate-500">Every active swimmer already has a bag.</p>
+  const close = matches.filter((m) => m.swaps.length <= 1)
+  const shown = showAll ? matches : close.slice(0, 8)
+  const exact = matches.filter(isExact).length
+  return (
+    <div className="mt-4 border-t border-slate-200 pt-4">
+      <h3 className="font-semibold text-slate-900">Who fits this bag</h3>
+      <p className="mb-2 text-sm text-slate-500">
+        {exact ? `${exact} exact match${exact === 1 ? '' : 'es'}. ` : 'No exact matches. '}Tap a swimmer to put them in this bag, then Save.
+      </p>
+      {shown.length === 0 && <p className="text-sm text-slate-500">Nobody is within one switch of this bag.</p>}
+      <ul className="space-y-2">
+        {shown.map((m) => {
+          const exact = isExact(m)
+          const label = exact ? 'Exact' : m.swaps.length ? `${m.swaps.length} switch${m.swaps.length === 1 ? '' : 'es'}` : m.unknown.length ? 'Maybe' : 'Fits'
+          return (
+            <li key={m.swimmer.id}>
+              <button type="button" onClick={() => onPick(m)} className="flex min-h-12 w-full items-center gap-3 rounded-xl bg-white px-3 py-2 text-left ring-1 ring-slate-200 hover:ring-brand-500">
+                <span className="min-w-0 flex-1">
+                  <span className="block font-medium">{swimmerLabel(m.swimmer)}</span>
+                  <span className="block text-sm text-slate-500">{needsText(m.swimmer)}</span>
+                  {swapText(m).map((t) => (
+                    <span key={t} className="block text-xs font-medium text-amber-800">
+                      {t}
+                    </span>
+                  ))}
+                  {m.spare.length > 0 && (
+                    <span className="block text-xs text-slate-500">Has own {m.spare.join(' and ')}, so the bag's can go back to the closet</span>
+                  )}
+                  {m.unknown.length > 0 && <span className="block text-xs text-slate-500">No {m.unknown.map((p) => (p === 'fins' ? 'fin' : 'paddle')).join(' or ')} size on file</span>}
+                </span>
+                <span
+                  className={`shrink-0 rounded-full px-2 py-1 text-xs font-semibold ${exact ? 'bg-emerald-50 text-emerald-800' : m.swaps.length ? 'bg-amber-50 text-amber-800' : 'bg-slate-100 text-slate-600'}`}
+                >
+                  {label}
+                </span>
+              </button>
+            </li>
+          )
+        })}
+      </ul>
+      {matches.length > shown.length && (
+        <Button variant="ghost" className="mt-2" onClick={() => setShowAll(true)}>
+          Show all {matches.length} swimmers without a bag
+        </Button>
+      )}
+    </div>
   )
 }
 

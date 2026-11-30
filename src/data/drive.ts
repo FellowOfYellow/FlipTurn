@@ -142,17 +142,25 @@ export class DriveClient {
   async pull(): Promise<Partial<AppData>> {
     await this.refreshFileIds()
     const data: Partial<AppData> = {}
-    for (const [name, collections] of Object.entries(FILES)) {
-      const id = this.fileIds.get(name)
-      if (!id) continue
-      const response = await this.request(`${API}/files/${id}?alt=media`)
-      const text = await response.text()
+    // Read the files side by side; one at a time made every sync wait on each
+    // round trip in turn.
+    const texts = await Promise.all(
+      Object.keys(FILES).map(async (name) => {
+        const id = this.fileIds.get(name)
+        if (!id) return null
+        const response = await this.request(`${API}/files/${id}?alt=media`)
+        return response.text()
+      }),
+    )
+    Object.entries(FILES).forEach(([name, collections], i) => {
+      const text = texts[i]
+      if (text === null) return
       this.lastSeen.set(name, text)
       const contents = JSON.parse(text) as Partial<AppData>
       for (const key of collections) {
         if (Array.isArray(contents[key])) Object.assign(data, { [key]: contents[key] })
       }
-    }
+    })
     return data
   }
 
@@ -160,11 +168,11 @@ export class DriveClient {
   // back only the files whose merged contents differ from what Drive holds.
   async push(local: AppData): Promise<AppData> {
     const merged = mergeData(local, await this.pull())
-    for (const name of Object.keys(FILES)) {
-      const body = fileContents(merged, name)
-      if (!this.fileIds.has(name) && !this.ownsFolder) continue
-      if (this.lastSeen.get(name) !== body) await this.writeFile(name, body)
-    }
+    const changed = Object.keys(FILES).filter((name) => {
+      if (!this.fileIds.has(name) && !this.ownsFolder) return false
+      return this.lastSeen.get(name) !== fileContents(merged, name)
+    })
+    await Promise.all(changed.map((name) => this.writeFile(name, fileContents(merged, name))))
     await this.writeBackup(merged)
     return merged
   }

@@ -69,6 +69,9 @@ export function DataProvider({ children }: { children: ReactNode }) {
   const userRef = useRef<DriveUser | null>(null)
   const saveTimer = useRef<number | undefined>(undefined)
   const syncing = useRef(false)
+  // Set when a sync is asked for while one is already running, so the edits
+  // that triggered it get their own pass instead of waiting for the next one.
+  const syncAgain = useRef(false)
 
   const replaceData = useCallback((next: AppData) => {
     dataRef.current = next
@@ -85,7 +88,11 @@ export function DataProvider({ children }: { children: ReactNode }) {
 
   const sync = useCallback(async () => {
     const drive = driveRef.current
-    if (!drive?.folderId || syncing.current) return
+    if (!drive?.folderId) return
+    if (syncing.current) {
+      syncAgain.current = true
+      return
+    }
     if (tokenRef.current && tokenRef.current.expiresAt < Date.now() + 60_000) {
       // Token is about to expire; ask the coach to tap sign in again.
       setStatus('signed-out')
@@ -94,10 +101,20 @@ export function DataProvider({ children }: { children: ReactNode }) {
     syncing.current = true
     setStatus('syncing')
     try {
-      applyMerged(await drive.push(dataRef.current))
+      do {
+        syncAgain.current = false
+        const pushed = await drive.push(dataRef.current)
+        // Signed out or switched accounts while this was saving: drop it.
+        if (driveRef.current !== drive) return
+        // The coach may have edited (or deleted) something while Drive was
+        // being read and written. Merge instead of replacing, so those newer
+        // local edits win over the copy that was just pushed.
+        applyMerged(mergeData(dataRef.current, pushed))
+      } while (syncAgain.current)
       setStatus('synced')
       setError(null)
     } catch (e) {
+      if (driveRef.current !== drive) return
       if (e instanceof DriveError && e.status === 401) {
         setStatus('signed-out')
       } else {

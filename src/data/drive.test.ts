@@ -3,7 +3,8 @@ import { saveSwimmer } from './actions'
 import { DriveClient, FILES, fileContents } from './drive'
 import { BACKUP_NAME } from './sheetBackup'
 import { emptyData } from './localStore'
-import { withSwimmerDefaults } from './merge'
+import { mergeData, withSwimmerDefaults } from './merge'
+import { deleteClosetRecord, saveClosetRecord } from './closet'
 
 // A tiny in-memory Drive: one folder of named files, recording each upload.
 function fakeDrive({ ownedByMe, files }: { ownedByMe: boolean; files: Record<string, string> }) {
@@ -115,5 +116,26 @@ describe('DriveClient', () => {
     await drive.openTeamFolder('folder')
     await drive.push(emptyData())
     expect(uploads).toEqual([])
+  })
+
+  it('keeps a supply deleted while a sync was still running', async () => {
+    const item = { id: 'kick', name: 'Kickboard', quantity: 4, size: '', number: '', notes: '' }
+    const saved = saveClosetRecord('supplies', item)(emptyData())
+    fakeDrive({ ownedByMe: true, files: allFiles(saved) })
+    const drive = new DriveClient('token')
+    await drive.openTeamFolder('folder')
+    // The sync starts from the copy that still has the item...
+    const pushing = drive.push(saved)
+    // ...and the coach deletes it before Drive answers.
+    await new Promise((r) => setTimeout(r, 1))
+    const afterDelete = deleteClosetRecord('supplies', 'kick')(saved)
+    const pushed = await pushing
+    expect(pushed.supplies[0].deleted).toBeFalsy()
+    const local = mergeData(afterDelete, pushed)
+    expect(local.supplies[0].deleted).toBe(true)
+    // The next sync carries the delete to Drive, and it stays deleted there.
+    const next = await drive.push(local)
+    expect(next.supplies[0].deleted).toBe(true)
+    expect((await drive.pull()).supplies?.[0].deleted).toBe(true)
   })
 })

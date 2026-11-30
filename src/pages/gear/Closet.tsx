@@ -15,8 +15,8 @@ import {
 } from '../../data/closet'
 import { assignToBag, exactBagsFor, isExact, isFreeBag, recommendSwimmers, swimmerNeeds, swimmersWithoutBags, type BagMatch } from '../../data/bagMatch'
 import { useData } from '../../data/DataProvider'
-import { gearItemId, teamFinSizes } from '../../data/gear'
-import { PADDLE_SIZES, type GearBag, type ShoppingItem, type SupplyItem, type Swimmer } from '../../data/types'
+import { gearItemId, orderLines, summarizeGear, teamFinSizes } from '../../data/gear'
+import { PADDLE_SIZES, type GearBag, type GearType, type ShoppingItem, type SupplyItem, type Swimmer } from '../../data/types'
 
 type Draft<T> = Omit<T, 'updatedAt'>
 
@@ -399,18 +399,35 @@ export function Supplies() {
   )
 }
 
-export function ShoppingList() {
+// What the gear counts say to order comes first, worked out live from
+// inventory and active swimmers, then anything a coach added by hand.
+export function ShoppingList({ onOpenGear }: { onOpenGear?: (type: GearType) => void }) {
   const { data, update } = useData()
   const [editing, setEditing] = useState<Draft<ShoppingItem> | null>(null)
   const all = sortShopping(data.shopping ?? [])
+  const toOrder = orderLines(summarizeGear(data.gear, data.swimmers, data.loans, teamFinSizes(data), data.bags ?? []))
   const isNew = editing && !all.some((i) => i.id === editing.id)
-  const left = all.filter((i) => !i.done).length
+  const left = toOrder.length + all.filter((i) => !i.done).length
   return (
     <Section title="Shopping list" subtitle={`${left} to buy`} action={<Button variant="secondary" onClick={() => setEditing(newShoppingItem())}>Add item</Button>}>
-      {all.length === 0 ? (
+      {toOrder.length === 0 && all.length === 0 ? (
         <EmptyState>Nothing to buy.</EmptyState>
       ) : (
         <ul className="grid gap-2 md:grid-cols-2">
+          {toOrder.map((l) => (
+            <Row
+              key={l.itemId}
+              title={`${l.quantity} × ${l.label}`}
+              detail={l.size ? `Size ${l.size}` : undefined}
+              notes="From To order. Drops off when inventory is raised."
+              onClick={() => onOpenGear?.(l.type)}
+              right={
+                <span className="flex size-12 shrink-0 items-center justify-center text-lg" aria-hidden>
+                  📦
+                </span>
+              }
+            />
+          ))}
           {all.map((i) => (
             <Row
               key={i.id}

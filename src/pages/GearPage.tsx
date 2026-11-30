@@ -123,7 +123,7 @@ export default function GearPage() {
       <LentOut swimmers={data.swimmers} onReturn={(id) => update(returnLoan(id))} />
       <GearBags />
       <Supplies />
-      <ShoppingList />
+      <ShoppingList onOpenGear={(type) => setEditing(summaries.find((s) => s.info.type === type) ?? null)} />
       {importing && <ImportSheet onClose={() => setImporting(false)} />}
 
       {editing && (

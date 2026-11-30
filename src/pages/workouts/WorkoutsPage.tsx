@@ -5,6 +5,7 @@ import { useData } from '../../data/DataProvider'
 import { orderTags } from '../../data/tagging'
 import { liveWorkouts, matchesSearch, sortWorkouts, workoutTags, workoutText } from '../../data/workouts'
 import { formatLongDate } from '../../lib/format'
+import ImportWorkouts from './ImportWorkouts'
 import { TagList, TagSettings } from './parts'
 
 export default function WorkoutsPage() {
@@ -13,6 +14,7 @@ export default function WorkoutsPage() {
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState<string[]>([])
   const [tagsOpen, setTagsOpen] = useState(false)
+  const [importing, setImporting] = useState(false)
 
   const all = sortWorkouts(liveWorkouts(data)).map((w) => ({ workout: w, tags: workoutTags(data, w) }))
   const usedTags = orderTags(all.flatMap((w) => w.tags), data.tags)
@@ -24,12 +26,15 @@ export default function WorkoutsPage() {
   return (
     <>
       <PageHeader title="Workouts" action={<Button onClick={() => navigate('/workouts/new')}>New workout</Button>} />
-      <div className="flex gap-2 px-4 pb-4 md:px-8">
+      <div className="flex flex-wrap gap-2 px-4 pb-4 md:px-8">
         <Link to="/workouts/library" className="inline-flex min-h-11 items-center rounded-xl bg-white px-4 text-sm font-semibold text-brand-700 ring-1 ring-slate-300 hover:bg-brand-50">
           Saved pieces
         </Link>
         <Button variant="secondary" onClick={() => setTagsOpen(true)}>
           Tags
+        </Button>
+        <Button variant="secondary" onClick={() => setImporting(true)}>
+          Import
         </Button>
       </div>
 
@@ -94,6 +99,7 @@ export default function WorkoutsPage() {
         )}
       </Section>
       {tagsOpen && <TagSettings onClose={() => setTagsOpen(false)} />}
+      {importing && <ImportWorkouts onClose={() => setImporting(false)} />}
     </>
   )
 }

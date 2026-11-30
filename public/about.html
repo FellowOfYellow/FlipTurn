@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>FlipTurn</title>
+<meta name="description" content="FlipTurn is a free team app for swim coaches: roster, gear, relay lineups and workouts, saved in your own Google Drive." />
+<link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+<style>
+  :root { --text: #0f172a; --muted: #475569; --bg: #f8fafc; --card: #ffffff; --brand: #0369a1; --line: #e2e8f0; }
+  @media (prefers-color-scheme: dark) {
+    :root { --text: #e2e8f0; --muted: #94a3b8; --bg: #0b1220; --card: #111a2c; --brand: #7dd3fc; --line: #1e293b; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 720px; margin: 0 auto; padding: 32px 16px 64px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 24px; }
+  h1 { margin: 0 0 4px; font-size: 1.75rem; color: var(--brand); }
+  h2 { margin: 28px 0 8px; font-size: 1.15rem; }
+  p, li { color: var(--text); }
+  .muted { color: var(--muted); margin: 0 0 16px; }
+  a { color: var(--brand); }
+  ul { padding-left: 1.25rem; }
+  .button { display: inline-block; background: #0369a1; color: #fff; text-decoration: none; font-weight: 600; padding: 10px 18px; border-radius: 10px; }
+</style>
+</head>
+<body>
+<main>
+<div class="card">
+<h1>FlipTurn</h1>
+<p class="muted">A team app for swim coaches</p>
+
+<p>FlipTurn keeps a swim team organized in one place: who is on the roster, what gear the team owns and who has it, relay lineups for every meet, and a library of workouts. Assistant coaches share the same team and see each other's changes.</p>
+
+<p><a class="button" href="./">Open FlipTurn</a></p>
+
+<h2>What it does</h2>
+<ul>
+  <li><strong>Roster:</strong> swimmer profiles with contacts, levels, focus strokes and paddle and fin sizes.</li>
+  <li><strong>Gear:</strong> inventory, gear bags, lending and returns, and a shopping list of what to order.</li>
+  <li><strong>Competitions:</strong> meets with their events, a relay grid for A, B and C relays, and individual entries. Meet sheets can be read from PDF, Word, Excel or text files.</li>
+  <li><strong>Workouts:</strong> build practices from warmups, sets and cooldowns, tag them automatically, and import sets from a spreadsheet.</li>
+</ul>
+
+<h2>Your data stays yours</h2>
+<p>FlipTurn has no servers of its own. When a coach signs in with Google, the team's information is saved to a "FlipTurn" folder in the head coach's own Google Drive, along with a read-only Google Sheet copy. FlipTurn only asks for access to the files it creates or that a coach picks; it cannot see anything else in your Drive. There are no ads, no analytics and no tracking.</p>
+
+<h2>Get it</h2>
+<ul>
+  <li><strong>On the web:</strong> <a href="./">fellowofyellow.github.io/FlipTurn</a>. On a phone, use your browser's "Add to Home Screen" to install it.</li>
+  <li><strong>On iPhone and iPad:</strong> FlipTurn on the App Store.</li>
+</ul>
+
+<h2>Help</h2>
+<p>Questions, problems or ideas: <a href="https://github.com/FellowOfYellow/FlipTurn/issues">FlipTurn support</a>.</p>
+<p class="muted"><a href="./privacy.html">Privacy policy</a> · <a href="./terms.html">Terms of use</a></p>
+</div>
+</main>
+</body>
+</html>

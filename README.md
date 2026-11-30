@@ -49,7 +49,16 @@ One-time setup:
 
 After changing app code, run `npm run ios` again before building in Xcode.
 
-The privacy policy for the App Store listing and the Google consent screen is `public/privacy.html`, published at https://fellowofyellow.github.io/FlipTurn/privacy.html.
+Public pages for the App Store listing and the Google consent screen (all in `public/`):
+
+| Page | URL |
+| --- | --- |
+| Home page | https://fellowofyellow.github.io/FlipTurn/about.html |
+| Privacy policy | https://fellowofyellow.github.io/FlipTurn/privacy.html |
+| Terms of use | https://fellowofyellow.github.io/FlipTurn/terms.html |
+| Support | https://github.com/FellowOfYellow/FlipTurn/issues |
+
+`Info.plist` sets `ITSAppUsesNonExemptEncryption` to false (FlipTurn only uses HTTPS), so App Store Connect skips the export compliance question for each build.
 
 In the app, sign-in uses Google's native iOS sign-in. Drive access is shared across the website and the app because they belong to the same Google Cloud project, so a team folder that an assistant coach joined on the website also opens in the app.
 

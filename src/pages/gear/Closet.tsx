@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { Button, EmptyState, Field, Section, Sheet, inputClass } from '../../components/ui'
 import {
   deleteClosetRecord,
@@ -14,6 +14,7 @@ import {
   sortSupplies,
 } from '../../data/closet'
 import { assignToBag, exactBagsFor, isExact, isFreeBag, recommendSwimmers, swimmerNeeds, swimmersWithoutBags, type BagMatch } from '../../data/bagMatch'
+import { setGearQuantity } from '../../data/actions'
 import { useData } from '../../data/DataProvider'
 import { gearItemId, orderLines, summarizeGear, teamFinSizes } from '../../data/gear'
 import { PADDLE_SIZES, type GearBag, type GearType, type ShoppingItem, type SupplyItem, type Swimmer } from '../../data/types'
@@ -401,11 +402,28 @@ export function Supplies() {
 
 // What the gear counts say to order comes first, worked out live from
 // inventory and active swimmers, then anything a coach added by hand.
+// Ticking one adds it to inventory, so it drops off the list; Undo puts the
+// inventory back for 15 seconds.
 export function ShoppingList({ onOpenGear }: { onOpenGear?: (type: GearType) => void }) {
   const { data, update } = useData()
   const [editing, setEditing] = useState<Draft<ShoppingItem> | null>(null)
+  const [lastAdded, setLastAdded] = useState<{ itemId: string; before: number; label: string } | null>(null)
   const all = sortShopping(data.shopping ?? [])
-  const toOrder = orderLines(summarizeGear(data.gear, data.swimmers, data.loans, teamFinSizes(data), data.bags ?? []))
+  const summaries = summarizeGear(data.gear, data.swimmers, data.loans, teamFinSizes(data), data.bags ?? [])
+  const toOrder = orderLines(summaries)
+  const inventoryOf = (itemId: string) => summaries.flatMap((s) => s.lines).find((l) => l.itemId === itemId)?.inventory ?? 0
+
+  useEffect(() => {
+    if (!lastAdded) return
+    const timer = window.setTimeout(() => setLastAdded(null), 15000)
+    return () => window.clearTimeout(timer)
+  }, [lastAdded])
+
+  const receive = (l: (typeof toOrder)[number]) => {
+    const before = inventoryOf(l.itemId)
+    update(setGearQuantity(l.itemId, before + l.quantity))
+    setLastAdded({ itemId: l.itemId, before, label: `${l.quantity} ${l.label}${l.size ? ` (size ${l.size})` : ''}` })
+  }
   const isNew = editing && !all.some((i) => i.id === editing.id)
   const left = toOrder.length + all.filter((i) => !i.done).length
   return (
@@ -419,12 +437,18 @@ export function ShoppingList({ onOpenGear }: { onOpenGear?: (type: GearType) => 
               key={l.itemId}
               title={`${l.quantity} × ${l.label}`}
               detail={l.size ? `Size ${l.size}` : undefined}
-              notes="From To order. Drops off when inventory is raised."
+              notes="From To order. Tick it when it arrives to add it to inventory."
               onClick={() => onOpenGear?.(l.type)}
               right={
-                <span className="flex size-12 shrink-0 items-center justify-center text-lg" aria-hidden>
-                  📦
-                </span>
+                <label className="flex size-12 shrink-0 items-center justify-center">
+                  <input
+                    type="checkbox"
+                    aria-label={`Add ${l.quantity} ${l.label}${l.size ? ` size ${l.size}` : ''} to inventory`}
+                    className="size-6 accent-brand-700"
+                    checked={false}
+                    onChange={() => receive(l)}
+                  />
+                </label>
               }
             />
           ))}
@@ -471,6 +495,24 @@ export function ShoppingList({ onOpenGear }: { onOpenGear?: (type: GearType) => 
             onChange={({ name, ...rest }) => setEditing({ ...editing, ...rest, ...(name !== undefined ? { item: name } : {}) })}
           />
         </Sheet>
+      )}
+      {lastAdded && (
+        <div
+          role="status"
+          className="fixed right-4 bottom-[calc(5.5rem+env(safe-area-inset-bottom))] z-50 flex max-w-[calc(100vw-2rem)] items-center gap-3 rounded-xl bg-slate-900 py-2 pr-2 pl-4 text-sm text-white shadow-lg wide:bottom-6"
+        >
+          <span className="min-w-0">Added {lastAdded.label} to inventory</span>
+          <button
+            type="button"
+            className="min-h-10 shrink-0 rounded-lg px-3 font-semibold text-amber-300 hover:bg-white/10"
+            onClick={() => {
+              update(setGearQuantity(lastAdded.itemId, lastAdded.before))
+              setLastAdded(null)
+            }}
+          >
+            Undo
+          </button>
+        </div>
       )}
     </Section>
   )

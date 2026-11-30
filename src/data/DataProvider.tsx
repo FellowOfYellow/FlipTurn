@@ -1,7 +1,16 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { claimCoachProfile } from './actions'
 import { DriveClient, DriveError, type DriveUser } from './drive'
-import { googleClientId, requestAccessToken, revokeToken, type AccessToken } from './google'
+import {
+  forgetToken,
+  googleClientId,
+  isNativeApp,
+  preloadGoogle,
+  requestAccessToken,
+  revokeToken,
+  silentToken,
+  type AccessToken,
+} from './google'
 import { clearLocal, emptyData, loadLocal, saveLocal } from './localStore'
 import { mergeData, sameData } from './merge'
 import { pickTeamFiles, pickTeamFolder } from './picker'
@@ -33,6 +42,8 @@ interface DataContextValue {
 const DataContext = createContext<DataContextValue | null>(null)
 
 const SAVE_DELAY_MS = 1500
+// How often an open app checks Drive for other coaches' changes.
+const POLL_MS = 30_000
 const SIGNED_IN_KEY = 'flipturn.signedIn'
 const FOLDER_KEY = 'flipturn.folderId'
 // The Google account whose team data is saved on this device. Data entered
@@ -72,6 +83,24 @@ export function DataProvider({ children }: { children: ReactNode }) {
   // Set when a sync is asked for while one is already running, so the edits
   // that triggered it get their own pass instead of waiting for the next one.
   const syncAgain = useRef(false)
+  const retried401 = useRef(false)
+  const syncRef = useRef<() => Promise<void>>(async () => {})
+  const statusRef = useRef(status)
+  useEffect(() => {
+    statusRef.current = status
+  }, [status])
+
+  // Makes sure there's a token that lasts at least another minute, renewing it
+  // without showing anything when possible. False means the coach has to tap.
+  const ensureToken = useCallback(async (): Promise<boolean> => {
+    const current = tokenRef.current
+    if (current && current.expiresAt > Date.now() + 60_000) return true
+    const fresh = await silentToken()
+    if (!fresh) return false
+    tokenRef.current = fresh
+    driveRef.current?.setToken(fresh.value)
+    return true
+  }, [])
 
   const replaceData = useCallback((next: AppData) => {
     dataRef.current = next
@@ -93,13 +122,15 @@ export function DataProvider({ children }: { children: ReactNode }) {
       syncAgain.current = true
       return
     }
-    if (tokenRef.current && tokenRef.current.expiresAt < Date.now() + 60_000) {
-      // Token is about to expire; ask the coach to tap sign in again.
+    syncing.current = true
+    if (!(await ensureToken())) {
+      // Couldn't renew quietly; ask the coach to tap Reconnect.
+      syncing.current = false
       setStatus('signed-out')
       return
     }
-    syncing.current = true
     setStatus('syncing')
+    let retry = false
     try {
       do {
         syncAgain.current = false
@@ -116,7 +147,13 @@ export function DataProvider({ children }: { children: ReactNode }) {
     } catch (e) {
       if (driveRef.current !== drive) return
       if (e instanceof DriveError && e.status === 401) {
-        setStatus('signed-out')
+        // Google turned the token down early (for example, access was removed).
+        // Try one quiet renewal before asking the coach.
+        tokenRef.current = null
+        forgetToken()
+        retry = !retried401.current && (await ensureToken())
+        retried401.current = retry
+        if (!retry) setStatus('signed-out')
       } else {
         setStatus('error')
         setError(navigator.onLine ? (e as Error).message : 'Offline. Changes are saved on this device and will sync later.')
@@ -124,7 +161,12 @@ export function DataProvider({ children }: { children: ReactNode }) {
     } finally {
       syncing.current = false
     }
-  }, [applyMerged])
+    if (retry) void syncRef.current()
+    else retried401.current = false
+  }, [applyMerged, ensureToken])
+  useEffect(() => {
+    syncRef.current = sync
+  }, [sync])
 
   const update = useCallback(
     (change: (data: AppData) => AppData) => {
@@ -149,11 +191,16 @@ export function DataProvider({ children }: { children: ReactNode }) {
     [replaceData, sync],
   )
 
-  const signIn = useCallback(async () => {
+  // Connects with a token from a tap (signIn) or a quiet renewal (resume).
+  const connect = useCallback(async (getToken: () => Promise<AccessToken | null>) => {
     setStatus('connecting')
     setError(null)
     try {
-      const token = await requestAccessToken()
+      const token = await getToken()
+      if (!token) {
+        setStatus('signed-out')
+        return
+      }
       tokenRef.current = token
       let drive = driveRef.current ?? new DriveClient(token.value)
       drive.setToken(token.value)
@@ -191,6 +238,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
       setError((e as Error).message)
     }
   }, [finishConnecting, replaceData])
+
+  const signIn = useCallback(() => connect(requestAccessToken), [connect])
 
   const startNewTeam = useCallback(async () => {
     const drive = driveRef.current
@@ -256,8 +305,13 @@ export function DataProvider({ children }: { children: ReactNode }) {
   // in so nothing is lost; forgetDevice skips the save.
   const signOut = useCallback(async () => {
     const drive = driveRef.current
-    const token = tokenRef.current
     window.clearTimeout(saveTimer.current)
+    if (drive?.folderId && !syncing.current && !(await ensureToken())) {
+      setStatus('error')
+      setError("Reconnect first so your latest changes are saved to Google Drive, then log out.")
+      return
+    }
+    const token = tokenRef.current
     if (drive?.folderId && token && !syncing.current) {
       syncing.current = true
       setStatus('syncing')
@@ -275,7 +329,59 @@ export function DataProvider({ children }: { children: ReactNode }) {
       return
     }
     forgetDevice()
-  }, [forgetDevice])
+  }, [ensureToken, forgetDevice])
+
+  // A coach who signed in before is reconnected when the app opens, without a
+  // tap when Google allows it (always in the iOS app; within the hour on the web).
+  const resumed = useRef(false)
+  useEffect(() => {
+    if (resumed.current || !googleClientId || !wasSignedIn()) return
+    resumed.current = true
+    preloadGoogle()
+    void connect(silentToken)
+  }, [connect])
+
+  // On the website, once the hour is up, the coach's next tap renews the sign-in.
+  // Google remembers the earlier consent, so its window closes by itself. Tried
+  // once per expiry, so a cancelled window doesn't come back on every tap.
+  const renewTried = useRef(false)
+  useEffect(() => {
+    if (status === 'synced') renewTried.current = false
+    if (isNativeApp || status !== 'signed-out' || !wasSignedIn() || renewTried.current) return
+    preloadGoogle()
+    const onTap = (event: Event) => {
+      const target = event.target as HTMLElement | null
+      // Leave typing alone, and let sign-in buttons and the Google Drive card do their own thing.
+      if (target?.closest('input, textarea, select, [contenteditable="true"], [data-no-renew]')) return
+      renewTried.current = true
+      document.removeEventListener('click', onTap, true)
+      void signIn()
+    }
+    document.addEventListener('click', onTap, true)
+    return () => document.removeEventListener('click', onTap, true)
+  }, [status, signIn])
+
+  // While the app is open and on screen, check for other coaches' changes every
+  // 30 seconds. The check is one small request; files are read only when one changed.
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      const drive = driveRef.current
+      if (document.visibilityState !== 'visible' || statusRef.current !== 'synced' || syncing.current) return
+      if (!drive?.folderId) return
+      void (async () => {
+        if (!(await ensureToken())) {
+          setStatus('signed-out')
+          return
+        }
+        try {
+          if (driveRef.current === drive && (await drive.hasRemoteChanges())) await sync()
+        } catch {
+          // A missed check is fine; the next one, or the next edit, catches up.
+        }
+      })()
+    }, POLL_MS)
+    return () => window.clearInterval(timer)
+  }, [ensureToken, sync])
 
   // Pick up other coaches' edits when the app comes back to the foreground.
   useEffect(() => {

@@ -39,7 +39,7 @@ export default function ProfilePage() {
 
   return (
     <>
-      <PageHeader title="Profile" />
+      <PageHeader title="Profile" action={<LogOutButton />} />
 
       <Section title="My profile">
         <div className="flex max-w-xl items-center gap-4 rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200">
@@ -349,7 +349,8 @@ function DriveSection() {
 
   return (
     <Section title="Google Drive">
-      <div className="max-w-xl space-y-3 rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200">
+      {/* Taps in this card never start the automatic sign-in renewal; its buttons do their own thing. */}
+      <div data-no-renew className="max-w-xl space-y-3 rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200">
         {status === 'local-only' ? (
           <p className="text-sm text-slate-600">
             Google sign-in isn't set up for this copy of FlipTurn yet, so data is saved on this device only.
@@ -454,6 +455,39 @@ function TeamExtras() {
           onBlur={() => notes !== (team?.notes ?? '') && update(updateTeam({ notes }))}
         />
       </Field>
+    </div>
+  )
+}
+
+// Logs out of Google on this device: saves any last changes to Drive, signs out
+// of Google (so the iOS app and the website stop reconnecting on their own) and
+// removes the team's data from this device. The data stays in Google Drive.
+function LogOutButton() {
+  const { status, error, user, signOut } = useData()
+  const [confirming, setConfirming] = useState(false)
+  if (!user && !wasSignedIn()) return null
+  return (
+    <div data-no-renew className="relative">
+      <Button variant="secondary" onClick={() => setConfirming(true)} disabled={status === 'syncing'}>
+        Log out
+      </Button>
+      {confirming && (
+        <div className="absolute right-0 z-20 mt-2 w-72 space-y-3 rounded-2xl bg-white p-4 text-sm shadow-lg ring-1 ring-slate-200">
+          <p>
+            Log out{user ? <> of <strong>{user.email}</strong></> : ''}? Your team stays in Google Drive. It's removed from this
+            device until you sign in again.
+          </p>
+          {status === 'error' && error && <p className="rounded-lg bg-amber-50 p-2 text-amber-900">{error}</p>}
+          <div className="flex gap-2">
+            <Button variant="secondary" onClick={() => setConfirming(false)}>
+              Cancel
+            </Button>
+            <Button className="flex-1" onClick={() => void signOut()} disabled={status === 'syncing'}>
+              {status === 'syncing' ? 'Saving…' : 'Log out'}
+            </Button>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

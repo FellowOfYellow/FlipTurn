@@ -172,7 +172,10 @@ export function DataProvider({ children }: { children: ReactNode }) {
     (change: (data: AppData) => AppData) => {
       replaceData(change(dataRef.current))
       window.clearTimeout(saveTimer.current)
-      saveTimer.current = window.setTimeout(() => void sync(), SAVE_DELAY_MS)
+      saveTimer.current = window.setTimeout(() => {
+        saveTimer.current = undefined
+        void sync()
+      }, SAVE_DELAY_MS)
     },
     [replaceData, sync],
   )
@@ -366,8 +369,14 @@ export function DataProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const timer = window.setInterval(() => {
       const drive = driveRef.current
-      if (document.visibilityState !== 'visible' || statusRef.current !== 'synced' || syncing.current) return
-      if (!drive?.folderId) return
+      if (document.visibilityState !== 'visible' || syncing.current || !drive?.folderId) return
+      // A save that failed (say, a dropped connection) is retried here, so
+      // the changes don't sit on this device until the next edit.
+      if (statusRef.current === 'error') {
+        void sync()
+        return
+      }
+      if (statusRef.current !== 'synced') return
       void (async () => {
         if (!(await ensureToken())) {
           setStatus('signed-out')
@@ -384,15 +393,27 @@ export function DataProvider({ children }: { children: ReactNode }) {
   }, [ensureToken, sync])
 
   // Pick up other coaches' edits when the app comes back to the foreground.
+  // When it goes to the background (switching apps, locking the phone, closing
+  // the tab), save right away instead of waiting out the save delay, which the
+  // phone may never let run.
   useEffect(() => {
+    const flushSave = () => {
+      if (saveTimer.current === undefined) return
+      window.clearTimeout(saveTimer.current)
+      saveTimer.current = undefined
+      void sync()
+    }
     const onVisible = () => {
       if (document.visibilityState === 'visible') void sync()
+      else flushSave()
     }
     document.addEventListener('visibilitychange', onVisible)
     window.addEventListener('online', onVisible)
+    window.addEventListener('pagehide', flushSave)
     return () => {
       document.removeEventListener('visibilitychange', onVisible)
       window.removeEventListener('online', onVisible)
+      window.removeEventListener('pagehide', flushSave)
     }
   }, [sync])
 

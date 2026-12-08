@@ -1,3 +1,4 @@
+import { BACKUP_FOLDER, backupContents, backupFileName, parseBackup, type BackupInfo, type BackupKind } from './backups'
 import { mergeData } from './merge'
 import { BACKUP_NAME, SHEET_MIME, XLSX_MIME, backupTables, buildXlsx } from './sheetBackup'
 import type { AppData, Collection } from './types'
@@ -48,6 +49,7 @@ export class DriveClient {
   // Only the folder's owner creates missing files. A file an assistant coach
   // created would be invisible to the head coach under the drive.file scope.
   private ownsFolder = false
+  private backupsFolderId: string | null = null
   private fileIds = new Map<string, string>()
   // What each file held when last read or written, so unchanged files are skipped.
   private lastSeen = new Map<string, string>()
@@ -60,6 +62,12 @@ export class DriveClient {
 
   constructor(token: string) {
     this.token = token
+  }
+
+  // Whether this coach owns the team folder. Only the owner keeps backups, since
+  // files anyone else creates there would be hidden from the owner.
+  get isOwner(): boolean {
+    return this.ownsFolder
   }
 
   setToken(token: string) {
@@ -108,6 +116,7 @@ export class DriveClient {
     this.fileIds.clear()
     this.lastSeen.clear()
     this.lastBackup = null
+    this.backupsFolderId = null
     for (const name of Object.keys(FILES)) await this.writeFile(name, fileContents(data, name))
     for (const name of RESERVED_FILES) await this.writeFile(name, JSON.stringify({ version: 1 }))
     return this.folderId
@@ -121,6 +130,7 @@ export class DriveClient {
       this.lastSeen.clear()
       this.remoteStamp = null
       this.lastBackup = null
+      this.backupsFolderId = null
     }
     this.folderId = folderId
     const meta = await this.request(`${API}/files/${folderId}?fields=ownedByMe`)
@@ -232,6 +242,94 @@ export class DriveClient {
     } catch (e) {
       this.backupError = (e as Error).message
     }
+  }
+
+  // The Backups folder inside the team folder, created the first time it's needed.
+  private async backupsFolder(create: boolean): Promise<string | null> {
+    if (this.backupsFolderId || !this.folderId) return this.backupsFolderId
+    const found = await this.list(
+      `name = '${BACKUP_FOLDER}' and mimeType = '${FOLDER_MIME}' and '${this.folderId}' in parents and trashed = false`,
+    )
+    if (found[0]) return (this.backupsFolderId = found[0].id)
+    if (!create) return null
+    const response = await this.request(`${API}/files?fields=id`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: BACKUP_FOLDER, mimeType: FOLDER_MIME, parents: [this.folderId] }),
+    })
+    return (this.backupsFolderId = ((await response.json()) as { id: string }).id)
+  }
+
+  // Backups in the team's Backups folder, newest first.
+  async listBackups(): Promise<BackupInfo[]> {
+    const folder = await this.backupsFolder(false)
+    if (!folder) return []
+    const params = new URLSearchParams({
+      q: `'${folder}' in parents and trashed = false`,
+      fields: 'files(id,name,createdTime,appProperties)',
+      spaces: 'drive',
+      pageSize: '1000',
+      orderBy: 'createdTime desc',
+    })
+    const response = await this.request(`${API}/files?${params}`)
+    const { files } = (await response.json()) as {
+      files: { id: string; name: string; createdTime?: string; appProperties?: Record<string, string> }[]
+    }
+    return files
+      .filter((f) => f.appProperties?.flipturnBackup)
+      .map((f) => ({
+        id: f.id,
+        name: f.name,
+        kind: f.appProperties!.flipturnBackup as BackupKind,
+        createdAt: Number(f.appProperties!.createdAt) || Date.parse(f.createdTime ?? '') || 0,
+        by: f.appProperties!.by ?? '',
+      }))
+      .sort((a, b) => b.createdAt - a.createdAt)
+  }
+
+  async saveBackup(data: AppData, kind: BackupKind, by: string, now = Date.now()): Promise<BackupInfo> {
+    if (!this.ownsFolder) throw new Error('Only the coach who owns the FlipTurn folder can make backups.')
+    const folder = await this.backupsFolder(true)
+    const name = backupFileName(kind, now)
+    const boundary = `flipturn${Math.random().toString(36).slice(2)}`
+    const metadata = {
+      name,
+      parents: [folder],
+      mimeType: 'application/json',
+      appProperties: { flipturnBackup: kind, createdAt: String(now), by },
+    }
+    const multipart = [
+      `--${boundary}`,
+      'Content-Type: application/json; charset=UTF-8',
+      '',
+      JSON.stringify(metadata),
+      `--${boundary}`,
+      'Content-Type: application/json',
+      '',
+      backupContents(data, kind, by, now),
+      `--${boundary}--`,
+    ].join('\r\n')
+    const response = await this.request(`${UPLOAD}/files?uploadType=multipart&fields=id`, {
+      method: 'POST',
+      headers: { 'Content-Type': `multipart/related; boundary=${boundary}` },
+      body: multipart,
+    })
+    const { id } = (await response.json()) as { id: string }
+    return { id, name, kind, createdAt: now, by }
+  }
+
+  async readBackup(id: string): Promise<Partial<AppData>> {
+    const response = await this.request(`${API}/files/${id}?alt=media`)
+    return parseBackup(await response.text())
+  }
+
+  // Moves an old backup to Drive's trash, where it can still be recovered for 30 days.
+  async trashBackup(id: string): Promise<void> {
+    await this.request(`${API}/files/${id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ trashed: true }),
+    })
   }
 
   private async writeFile(name: string, body: string): Promise<void> {

@@ -74,6 +74,7 @@ In the app, sign-in uses Google's native iOS sign-in. Drive access is shared acr
 | `competitions.json` | meets, their events, relay slots (A1–C4) and individual entries |
 | `workouts.json` | reserved for a later phase |
 | `FlipTurn data (read only)` | Google Sheet copy of everything above except photos |
+| `Backups/` | full JSON copies of the team's data, one file per backup |
 
 FlipTurn uses the `drive.file` scope, so it only sees files it created or that
 a coach picked. The head coach's first sign-in creates every file above. An
@@ -107,6 +108,23 @@ Coaches, Gear, Lent out, About) and uploads it over the sheet; Drive converts
 it. The JSON files stay the source of truth, so edits made in the sheet are not
 read back. The owner's app creates the sheet; an assistant coach's app updates
 it once it can see it (it's covered when they pick the folder's files).
+
+Backups (Profile → Backups) are full copies of the team's data saved as JSON
+files in a `Backups` folder inside the team folder. There's no server, so the
+end-of-day backup runs client-side: whenever the folder owner's app is open
+and in sync (on launch, after each save, and every 30 seconds), it checks
+whether any record was edited before today's local midnight and after the
+newest backup. If so, that day is over and it saves a backup right away. The
+list of backups is read once per session, so the check costs nothing when
+there's nothing to do. End-of-day backups older than 90 days go to Drive's
+trash; ones made with **Back up now** or before a restore are kept.
+
+Restoring first offers to back up the current data. It then stamps every
+record in the backup with the current time and deletes (tombstones) every
+record added since, so the restore wins the newest-edit merge on every
+coach's device and in Drive. Only the folder owner makes and restores
+backups, for the same `drive.file` reason as above: a backup an assistant
+created would be invisible to the head coach.
 
 ## Phases
 

@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { claimCoachProfile } from './actions'
+import { expiredBackups, needsDailyBackup, restoreBackup, type BackupInfo, type BackupKind } from './backups'
 import { DriveClient, DriveError, type DriveUser } from './drive'
 import {
   forgetToken,
@@ -37,6 +38,19 @@ interface DataContextValue {
   forgetDevice: () => void
   startNewTeam: () => Promise<void>
   joinTeam: () => Promise<void>
+  backups: BackupState
+}
+
+export interface BackupState {
+  // null until the list has been read from Drive.
+  list: BackupInfo[] | null
+  // Only the coach who owns the team folder can make and restore backups.
+  canManage: boolean
+  busy: 'backing-up' | 'restoring' | null
+  error: string | null
+  refresh: () => Promise<void>
+  backUpNow: () => Promise<boolean>
+  restore: (id: string, backUpFirst: boolean) => Promise<boolean>
 }
 
 const DataContext = createContext<DataContextValue | null>(null)
@@ -73,6 +87,12 @@ export function DataProvider({ children }: { children: ReactNode }) {
   const [error, setError] = useState<string | null>(null)
   const [folderId, setFolderId] = useState<string | null>(null)
   const [user, setUser] = useState<DriveUser | null>(null)
+  const [backupList, setBackupList] = useState<BackupInfo[] | null>(null)
+  const [canManageBackups, setCanManageBackups] = useState(false)
+  const [backupBusy, setBackupBusy] = useState<BackupState['busy']>(null)
+  const [backupError, setBackupError] = useState<string | null>(null)
+  const backupListRef = useRef<BackupInfo[] | null>(null)
+  const backupWorking = useRef(false)
 
   const dataRef = useRef(data)
   const tokenRef = useRef<AccessToken | null>(null)
@@ -167,6 +187,107 @@ export function DataProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     syncRef.current = sync
   }, [sync])
+
+  const setBackups = useCallback((list: BackupInfo[] | null) => {
+    backupListRef.current = list
+    setBackupList(list)
+  }, [])
+
+  const refreshBackups = useCallback(async () => {
+    const drive = driveRef.current
+    if (!drive?.folderId || !drive.isOwner || !(await ensureToken())) return
+    try {
+      const list = await drive.listBackups()
+      if (driveRef.current === drive) setBackups(list)
+    } catch (e) {
+      setBackupError((e as Error).message)
+    }
+  }, [ensureToken, setBackups])
+
+  const saveBackup = useCallback(
+    async (drive: DriveClient, kind: BackupKind) => {
+      const info = await drive.saveBackup(dataRef.current, kind, userRef.current?.email ?? '')
+      if (driveRef.current === drive) setBackups([info, ...(backupListRef.current ?? [])])
+    },
+    [setBackups],
+  )
+
+  // The end-of-day backup. There's no server to run it at midnight, so this
+  // runs whenever the app is open and in sync, and saves a backup once a day
+  // with changes is over. Cheap when there's nothing to do: the list of
+  // backups is read from Drive once, then kept up to date here.
+  const autoBackup = useCallback(async () => {
+    const drive = driveRef.current
+    if (!drive?.folderId || !drive.isOwner || backupWorking.current || statusRef.current !== 'synced') return
+    backupWorking.current = true
+    try {
+      if (!backupListRef.current) {
+        const list = await drive.listBackups()
+        if (driveRef.current !== drive) return
+        setBackups(list)
+      }
+      if (!needsDailyBackup(dataRef.current, backupListRef.current ?? [])) return
+      if (!(await ensureToken())) return
+      await saveBackup(drive, 'daily')
+      const old = expiredBackups(backupListRef.current ?? [])
+      for (const b of old) await drive.trashBackup(b.id)
+      if (old.length > 0 && driveRef.current === drive) setBackups((backupListRef.current ?? []).filter((b) => !old.includes(b)))
+      setBackupError(null)
+    } catch (e) {
+      // Tried again on the next check.
+      setBackupError(`The automatic backup didn't save: ${(e as Error).message}`)
+    } finally {
+      backupWorking.current = false
+    }
+  }, [ensureToken, saveBackup, setBackups])
+
+  const backUpNow = useCallback(async (): Promise<boolean> => {
+    const drive = driveRef.current
+    if (!drive?.folderId || !drive.isOwner || backupWorking.current) return false
+    backupWorking.current = true
+    setBackupBusy('backing-up')
+    setBackupError(null)
+    try {
+      if (!(await ensureToken())) throw new Error('Reconnect to Google Drive first.')
+      await saveBackup(drive, 'manual')
+      return true
+    } catch (e) {
+      setBackupError(`Couldn't save the backup: ${(e as Error).message}`)
+      return false
+    } finally {
+      backupWorking.current = false
+      setBackupBusy(null)
+    }
+  }, [ensureToken, saveBackup])
+
+  // Replaces the team's data with a backup, optionally backing up what's
+  // there now first. If that first backup fails, nothing is restored.
+  const restore = useCallback(
+    async (id: string, backUpFirst: boolean): Promise<boolean> => {
+      const drive = driveRef.current
+      if (!drive?.folderId || !drive.isOwner || backupWorking.current) return false
+      backupWorking.current = true
+      setBackupBusy('restoring')
+      setBackupError(null)
+      try {
+        if (!(await ensureToken())) throw new Error('Reconnect to Google Drive first.')
+        if (backUpFirst) await saveBackup(drive, 'before-restore')
+        const saved = await drive.readBackup(id)
+        if (driveRef.current !== drive) return false
+        window.clearTimeout(saveTimer.current)
+        replaceData(restoreBackup(dataRef.current, saved))
+        await syncRef.current()
+        return true
+      } catch (e) {
+        setBackupError(`Couldn't restore the backup: ${(e as Error).message}`)
+        return false
+      } finally {
+        backupWorking.current = false
+        setBackupBusy(null)
+      }
+    },
+    [ensureToken, replaceData, saveBackup],
+  )
 
   const update = useCallback(
     (change: (data: AppData) => AppData) => {
@@ -383,6 +504,24 @@ export function DataProvider({ children }: { children: ReactNode }) {
     return () => window.clearInterval(timer)
   }, [ensureToken, sync])
 
+  // Who can make backups, and the list, follow the open team folder.
+  useEffect(() => {
+    const drive = driveRef.current
+    setCanManageBackups(Boolean(folderId && drive?.isOwner))
+    setBackups(null)
+    setBackupError(null)
+  }, [folderId, user, setBackups])
+
+  // Check for a finished day that needs its backup each time a save finishes,
+  // and every 30 seconds so an app left open past midnight still makes one.
+  useEffect(() => {
+    if (status === 'synced') void autoBackup()
+  }, [status, autoBackup])
+  useEffect(() => {
+    const timer = window.setInterval(() => void autoBackup(), POLL_MS)
+    return () => window.clearInterval(timer)
+  }, [autoBackup])
+
   // Pick up other coaches' edits when the app comes back to the foreground.
   useEffect(() => {
     const onVisible = () => {
@@ -398,7 +537,28 @@ export function DataProvider({ children }: { children: ReactNode }) {
 
   return (
     <DataContext.Provider
-      value={{ data, update, status, error, folderId, user, signIn, signOut, forgetDevice, startNewTeam, joinTeam }}
+      value={{
+        data,
+        update,
+        status,
+        error,
+        folderId,
+        user,
+        signIn,
+        signOut,
+        forgetDevice,
+        startNewTeam,
+        joinTeam,
+        backups: {
+          list: backupList,
+          canManage: canManageBackups,
+          busy: backupBusy,
+          error: backupError,
+          refresh: refreshBackups,
+          backUpNow,
+          restore,
+        },
+      }}
     >
       {children}
     </DataContext.Provider>

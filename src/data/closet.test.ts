@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { lendGear, setGearQuantity } from './actions'
-import { bagsBySwimmerState, giveBag, missingPieces, newBag, overLimit, returnBag, saveClosetRecord } from './closet'
+import { bagsBySwimmerState, giveBag, missingPieces, newBag, overLimit, returnBag, saveClosetRecord, swapBagPiece, swapCandidates } from './closet'
 import { withSwimmerDefaults } from './merge'
 import { summarizeGear } from './gear'
 import { emptyData } from './localStore'
@@ -81,5 +81,40 @@ describe('handing out gear bags', () => {
     expect(data.bags[0].givenOn).toBe('2026-11-30')
     data = saveClosetRecord('bags', { ...data.bags[0], swimmerId: 's2' })(data)
     expect(data.bags[0].givenOn).toBeNull()
+  })
+})
+
+describe('switching gear between bags', () => {
+  it('trades size and number for one piece only', () => {
+    const a = { ...newBag(), number: '1', finSize: '9', finNumber: '11', paddleSize: 'M', paddleNumber: '21' }
+    const b = { ...newBag(), number: '2', finSize: '7', finNumber: '4', paddleSize: 'L', paddleNumber: '30' }
+    const [a2, b2] = swapBagPiece(a, b, 'fins')
+    expect(a2).toMatchObject({ finSize: '7', finNumber: '4', paddleSize: 'M', paddleNumber: '21' })
+    expect(b2).toMatchObject({ finSize: '9', finNumber: '11', paddleSize: 'L', paddleNumber: '30' })
+    const [a3, b3] = swapBagPiece(a, b, 'paddles')
+    expect(a3).toMatchObject({ finSize: '9', paddleSize: 'L', paddleNumber: '30' })
+    expect(b3).toMatchObject({ finSize: '7', paddleSize: 'M', paddleNumber: '21' })
+  })
+
+  it('stays within inventory when nothing is free', () => {
+    let data = emptyData()
+    data = setGearQuantity('gearBag', 2)(data)
+    data = setGearQuantity('fins:9', 1)(data)
+    data = setGearQuantity('fins:7', 1)(data)
+    const a = { ...newBag(), number: '1', finSize: '9' }
+    const b = { ...newBag(), number: '2', finSize: '7' }
+    data = saveClosetRecord('bags', b)(saveClosetRecord('bags', a)(data))
+    const [a2, b2] = swapBagPiece(a, b, 'fins')
+    const after = saveClosetRecord('bags', b2)(data)
+    expect(overLimit(after, a2)).toEqual([])
+  })
+
+  it('offers other bags that have the piece, or any bag when this one has it', () => {
+    const a = { ...newBag(), number: '1', finSize: '' }
+    const withFins = { ...newBag(), number: '2', finSize: '9', updatedAt: 1 }
+    const empty = { ...newBag(), number: '3', updatedAt: 1 }
+    const bags = [{ ...a, updatedAt: 1 }, withFins, empty]
+    expect(swapCandidates(bags, a, 'fins').map((b) => b.number)).toEqual(['2'])
+    expect(swapCandidates(bags, { ...a, finSize: '7' }, 'fins').map((b) => b.number)).toEqual(['2', '3'])
   })
 })

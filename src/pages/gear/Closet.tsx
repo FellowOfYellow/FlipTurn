@@ -14,12 +14,15 @@ import {
   sortBags,
   sortShopping,
   sortSupplies,
+  swapBagPiece,
+  swapCandidates,
+  type BagPiece,
 } from '../../data/closet'
 import { assignToBag, exactBagsFor, isExact, isFreeBag, recommendSwimmers, swimmerNeeds, swimmersWithoutBags, type BagMatch } from '../../data/bagMatch'
 import { setGearQuantity } from '../../data/actions'
 import { useData } from '../../data/DataProvider'
 import { gearItemId, orderLines, summarizeGear, teamFinSizes } from '../../data/gear'
-import { PADDLE_SIZES, type GearBag, type GearType, type ShoppingItem, type SupplyItem, type Swimmer } from '../../data/types'
+import { PADDLE_SIZES, type AppData, type GearBag, type GearType, type ShoppingItem, type SupplyItem, type Swimmer } from '../../data/types'
 
 type Draft<T> = Omit<T, 'updatedAt'>
 
@@ -73,7 +76,13 @@ function SaveFooter({ onSave, onDelete, onClose, canSave = true }: { onSave: () 
 
 export function GearBags() {
   const { data, update } = useData()
-  const [editing, setEditing] = useState<Draft<GearBag> | null>(null)
+  const [editing, setEditingRaw] = useState<Draft<GearBag> | null>(null)
+  // Other bags changed by "Switch with other bag", saved together with this one.
+  const [pending, setPending] = useState<Map<string, GearBag>>(new Map())
+  const setEditing = (bag: Draft<GearBag> | null) => {
+    if (!bag || bag.id !== editing?.id) setPending(new Map())
+    setEditingRaw(bag)
+  }
   const [query, setQuery] = useState('')
   const swimmers = new Map(data.swimmers.filter((s) => !s.deleted).map((s) => [s.id, s]))
   const all = sortBags(data.bags ?? [])
@@ -87,7 +96,16 @@ export function GearBags() {
     return `${b.number} ${who ? swimmerLabel(who) : ''} ${b.notes}`.toLowerCase().includes(query.toLowerCase())
   })
   const isNew = editing && !all.some((b) => b.id === editing.id)
-  const blocked = editing ? overLimit(data, editing) : []
+  // The data as it will be once the pending switches are saved.
+  const working: AppData = pending.size ? { ...data, bags: (data.bags ?? []).map((b) => pending.get(b.id) ?? b) } : data
+  const blocked = editing ? overLimit(working, editing) : []
+  const swap = (piece: BagPiece, otherId: string) => {
+    const other = working.bags.find((b) => b.id === otherId)
+    if (!editing || !other) return
+    const [mine, theirs] = swapBagPiece(editing, other, piece)
+    setPending(new Map(pending).set(theirs.id, theirs))
+    setEditingRaw(mine)
+  }
   const bagRoom = roomForBag(data, '').get('gearBag') ?? 0
   const bagTotal = data.gear.find((g) => g.id === 'gearBag' && !g.deleted)?.quantity ?? 0
   const missingCount = all.filter((b) => missingPieces(b).length > 0).length
@@ -139,12 +157,17 @@ export function GearBags() {
             <SaveFooter
               canSave={blocked.length === 0}
               onClose={() => setEditing(null)}
-              onSave={() => update(saveClosetRecord('bags', editing))}
+              onSave={() => update((d) => [...pending.values()].reduce((acc, b) => saveClosetRecord('bags', b)(acc), saveClosetRecord('bags', editing)(d)))}
               onDelete={isNew ? undefined : () => update(deleteClosetRecord('bags', editing.id))}
             />
           }
         >
-          <BagForm bag={editing} onChange={setEditing} />
+          <BagForm bag={editing} data={working} onChange={setEditingRaw} onSwap={swap} />
+          {pending.size > 0 && (
+            <p className="mt-3 rounded-xl bg-brand-50 p-3 text-sm text-brand-900">
+              Save to also update {[...pending.values()].map((b) => `Bag ${b.number || '?'}`).join(' and ')}.
+            </p>
+          )}
           {isFreeBag(data, editing) && <Recommendations bag={editing} onPick={(m) => setEditing(assignToBag(editing, m))} />}
           {blocked.length > 0 && (
             <p className="mt-3 rounded-xl bg-red-50 p-3 text-sm text-red-800">
@@ -277,8 +300,18 @@ function Recommendations({ bag, onPick }: { bag: Draft<GearBag>; onPick: (match:
   )
 }
 
-function BagForm({ bag, onChange }: { bag: Draft<GearBag>; onChange: (bag: Draft<GearBag>) => void }) {
-  const { data } = useData()
+function BagForm({
+  bag,
+  data,
+  onChange,
+  onSwap,
+}: {
+  bag: Draft<GearBag>
+  data: AppData
+  onChange: (bag: Draft<GearBag>) => void
+  onSwap: (piece: BagPiece, otherBagId: string) => void
+}) {
+  const [switching, setSwitching] = useState<BagPiece | null>(null)
   const set = (change: Partial<GearBag>) => onChange({ ...bag, ...change })
   const swimmers = data.swimmers.filter((s) => !s.deleted).sort((a, b) => swimmerLabel(a).localeCompare(swimmerLabel(b)))
   const finSizes = teamFinSizes(data)
@@ -319,25 +352,43 @@ function BagForm({ bag, onChange }: { bag: Draft<GearBag>; onChange: (bag: Draft
             ))}
           </select>
         </Field>
-        <Field label="Fin size">
-          <select className={inputClass} value={bag.finSize} onChange={(e) => set({ finSize: e.target.value })}>
-            <option value="">None</option>
-            {[...new Set([...finSizes, bag.finSize].filter(Boolean))].map((s) => sizeOption('fins', s, bag.finSize))}
-          </select>
-        </Field>
         <Field label="Fin number">
           <input className={inputClass} value={bag.finNumber} onChange={(e) => set({ finNumber: e.target.value })} />
-        </Field>
-        <Field label="Paddle size">
-          <select className={inputClass} value={bag.paddleSize} onChange={(e) => set({ paddleSize: e.target.value })}>
-            <option value="">None</option>
-            {[...new Set([...PADDLE_SIZES, bag.paddleSize].filter(Boolean))].map((s) => sizeOption('paddles', s, bag.paddleSize))}
-          </select>
         </Field>
         <Field label="Paddle number">
           <input className={inputClass} value={bag.paddleNumber} onChange={(e) => set({ paddleNumber: e.target.value })} />
         </Field>
+        <div>
+          <Field label="Fin size">
+            <select className={inputClass} value={bag.finSize} onChange={(e) => set({ finSize: e.target.value })}>
+              <option value="">None</option>
+              {[...new Set([...finSizes, bag.finSize].filter(Boolean))].map((s) => sizeOption('fins', s, bag.finSize))}
+            </select>
+          </Field>
+          <SwitchButton open={switching === 'fins'} onClick={() => setSwitching(switching === 'fins' ? null : 'fins')} />
+        </div>
+        <div>
+          <Field label="Paddle size">
+            <select className={inputClass} value={bag.paddleSize} onChange={(e) => set({ paddleSize: e.target.value })}>
+              <option value="">None</option>
+              {[...new Set([...PADDLE_SIZES, bag.paddleSize].filter(Boolean))].map((s) => sizeOption('paddles', s, bag.paddleSize))}
+            </select>
+          </Field>
+          <SwitchButton open={switching === 'paddles'} onClick={() => setSwitching(switching === 'paddles' ? null : 'paddles')} />
+        </div>
       </div>
+      {switching && (
+        <SwitchPicker
+          bag={bag}
+          bags={data.bags ?? []}
+          piece={switching}
+          swimmers={data.swimmers}
+          onPick={(id) => {
+            onSwap(switching, id)
+            setSwitching(null)
+          }}
+        />
+      )}
       <div className="grid grid-cols-2 gap-3">
         {check('kickboard', 'Kickboard')}
         {check('pullBuoy', 'Pull buoy')}
@@ -352,6 +403,72 @@ function BagForm({ bag, onChange }: { bag: Draft<GearBag>; onChange: (bag: Draft
       <Field label="Notes">
         <textarea className={`${inputClass} h-20 py-2`} value={bag.notes} onChange={(e) => set({ notes: e.target.value })} />
       </Field>
+    </div>
+  )
+}
+
+function SwitchButton({ open, onClick }: { open: boolean; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-expanded={open}
+      className={`mt-1.5 min-h-8 w-full rounded-lg px-2 text-xs font-medium ring-1 ${open ? 'bg-brand-50 text-brand-900 ring-brand-500' : 'bg-white text-brand-700 ring-slate-300 hover:bg-brand-50'}`}
+    >
+      Switch w/ other bag
+    </button>
+  )
+}
+
+const pieceText = (b: Pick<GearBag, 'finSize' | 'finNumber' | 'paddleSize' | 'paddleNumber'>, piece: BagPiece) => {
+  const [size, number] = piece === 'fins' ? [b.finSize, b.finNumber] : [b.paddleSize, b.paddleNumber]
+  return size ? `${piece === 'fins' ? 'Fins' : 'Paddles'} ${size}${number ? ` #${number}` : ''}` : `No ${piece}`
+}
+
+// Pick the bag to trade fins or paddles with. Nothing is saved until Save.
+function SwitchPicker({
+  bag,
+  bags,
+  piece,
+  swimmers,
+  onPick,
+}: {
+  bag: Draft<GearBag>
+  bags: GearBag[]
+  piece: BagPiece
+  swimmers: Swimmer[]
+  onPick: (bagId: string) => void
+}) {
+  const names = new Map(swimmers.filter((s) => !s.deleted).map((s) => [s.id, swimmerLabel(s)]))
+  const options = swapCandidates(bags, bag, piece)
+  return (
+    <div className="rounded-xl bg-slate-50 p-3 ring-1 ring-slate-200">
+      <p className="mb-2 text-sm text-slate-600">
+        Switch {piece} with which bag? This bag has {pieceText(bag, piece).toLowerCase()}.
+      </p>
+      {options.length === 0 ? (
+        <p className="text-sm text-slate-500">No other bag has {piece} to switch with.</p>
+      ) : (
+        <ul className="max-h-64 space-y-1.5 overflow-y-auto">
+          {options.map((b) => {
+            const who = b.swimmerId && names.get(b.swimmerId)
+            return (
+              <li key={b.id}>
+                <button type="button" onClick={() => onPick(b.id)} className="flex min-h-11 w-full items-center gap-3 rounded-lg bg-white px-3 py-1.5 text-left ring-1 ring-slate-200 hover:ring-brand-500">
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-sm font-medium">
+                      Bag {b.number || '?'}
+                      {who ? ` · ${who}` : ''}
+                    </span>
+                    {b.givenOn && who && <span className="block text-xs text-slate-500">With the swimmer now</span>}
+                  </span>
+                  <span className="shrink-0 text-sm text-slate-600">{pieceText(b, piece)}</span>
+                </button>
+              </li>
+            )
+          })}
+        </ul>
+      )}
     </div>
   )
 }

@@ -127,3 +127,27 @@ export function overLimit(data: AppData, bag: Omit<GearBag, 'updatedAt'>): strin
   }
   return over
 }
+
+export type BagPiece = 'fins' | 'paddles'
+
+const PIECE_FIELDS = {
+  fins: ['finSize', 'finNumber'],
+  paddles: ['paddleSize', 'paddleNumber'],
+} as const satisfies Record<BagPiece, readonly [keyof GearBag, keyof GearBag]>
+
+// Trade one piece (size and number together) between two bags. Totals don't
+// change, so this works even when nothing is free in the closet.
+export function swapBagPiece<A extends Draft<GearBag>, B extends Draft<GearBag>>(a: A, b: B, piece: BagPiece): [A, B] {
+  const [size, number] = PIECE_FIELDS[piece]
+  return [
+    { ...a, [size]: b[size], [number]: b[number] },
+    { ...b, [size]: a[size], [number]: a[number] },
+  ]
+}
+
+// Other bags a piece can be traded with: every live bag except this one,
+// skipping bags where neither side has that piece.
+export function swapCandidates(bags: GearBag[], bag: Draft<GearBag>, piece: BagPiece): GearBag[] {
+  const [size] = PIECE_FIELDS[piece]
+  return sortBags(bags).filter((b) => b.id !== bag.id && (b[size] || bag[size]))
+}

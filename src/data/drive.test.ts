@@ -166,3 +166,59 @@ describe('hasRemoteChanges', () => {
     expect(await drive.hasRemoteChanges()).toBe(false)
   })
 })
+
+describe('DriveClient backups', () => {
+  // Just enough of Drive for the Backups folder: folders, files and appProperties.
+  function backupDrive(ownedByMe: boolean) {
+    const files: { id: string; name: string; parent: string; mime: string; appProperties?: Record<string, string>; body: string }[] = []
+    const fetchMock = vi.fn(async (url: string, init: RequestInit = {}) => {
+      const u = new URL(url)
+      const json = (body: unknown) => new Response(JSON.stringify(body))
+      const text = String(init.body ?? '')
+      if (u.pathname.endsWith('/files') && init.method === 'POST') {
+        const meta = JSON.parse(text.includes('--flipturn') ? text.split('\r\n')[3] : text)
+        const id = `f${files.length}`
+        const body = text.includes('--flipturn') ? text.split('\r\n')[7] : ''
+        files.push({ id, name: meta.name, parent: meta.parents?.[0] ?? '', mime: meta.mimeType, appProperties: meta.appProperties, body })
+        return json({ id })
+      }
+      if (u.pathname.endsWith('/files')) {
+        const q = u.searchParams.get('q')!
+        const parent = /'([^']+)' in parents/.exec(q)?.[1]
+        const name = /name = '([^']+)'/.exec(q)?.[1]
+        return json({
+          files: files
+            .filter((f) => (!parent || f.parent === parent) && (!name || f.name === name))
+            .map((f) => ({ id: f.id, name: f.name, appProperties: f.appProperties, createdTime: '2026-12-08T00:00:00Z' })),
+        })
+      }
+      if (u.searchParams.get('fields') === 'ownedByMe') return json({ ownedByMe })
+      const id = u.pathname.split('/').pop()!
+      return new Response(files.find((f) => f.id === id)!.body)
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    return files
+  }
+
+  it('saves backups in one Backups folder and reads them back', async () => {
+    const files = backupDrive(true)
+    const drive = new DriveClient('token')
+    await drive.openTeamFolder('team')
+    const data = saveSwimmer(withSwimmerDefaults({ id: 's1', updatedAt: 0, firstName: 'Ana', lastName: 'Lopez' }))(emptyData())
+    await drive.saveBackup(data, 'manual', 'coach@example.com', 1000)
+    await drive.saveBackup(data, 'daily', 'coach@example.com', 2000)
+    expect(files.filter((f) => f.name === 'Backups')).toHaveLength(1)
+    const list = await drive.listBackups()
+    expect(list.map((b) => [b.kind, b.createdAt])).toEqual([['daily', 2000], ['manual', 1000]])
+    const restored = await drive.readBackup(list[1].id)
+    expect(restored.swimmers?.[0].firstName).toBe('Ana')
+  })
+
+  it("doesn't let an assistant coach make backups the owner can't see", async () => {
+    const files = backupDrive(false)
+    const drive = new DriveClient('token')
+    await drive.openTeamFolder('team')
+    await expect(drive.saveBackup(emptyData(), 'manual', 'a@example.com')).rejects.toThrow()
+    expect(files).toHaveLength(0)
+  })
+})

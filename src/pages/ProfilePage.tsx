@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Avatar, Button, EmptyState, Field, PageHeader, PhotoField, Section, Sheet, inputClass } from '../components/ui'
 import {
   LOCAL_COACH_ID,
@@ -13,6 +13,7 @@ import {
   updateTeam,
   yearsCoaching,
 } from '../data/actions'
+import { BACKUP_LABELS, type BackupInfo } from '../data/backups'
 import { useData, wasSignedIn } from '../data/DataProvider'
 import { FOLDER_NAME } from '../data/drive'
 import { sortSizes, teamFinSizes } from '../data/gear'
@@ -107,6 +108,8 @@ export default function ProfilePage() {
       </Section>
 
       <DriveSection />
+
+      <BackupsSection />
 
       <p className="px-4 py-6 text-center text-xs text-slate-500">
         <a className="underline" href="https://fellowofyellow.github.io/FlipTurn/privacy.html" target="_blank" rel="noreferrer">
@@ -423,6 +426,136 @@ function DriveSection() {
         )}
       </div>
     </Section>
+  )
+}
+
+function backupTime(ms: number): string {
+  return new Date(ms).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+}
+
+const SHOWN_BACKUPS = 10
+
+// Back up now, the list of backups, and restoring one.
+function BackupsSection() {
+  const { status, folderId, backups } = useData()
+  const [showAll, setShowAll] = useState(false)
+  const [restoring, setRestoring] = useState<BackupInfo | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
+  const { list, canManage, busy, error, refresh } = backups
+  const connected = Boolean(folderId) && (status === 'synced' || status === 'syncing' || status === 'error')
+  useEffect(() => {
+    if (connected && canManage && list === null) void refresh()
+  }, [connected, canManage, list, refresh])
+  if (!connected) return null
+
+  const shown = showAll ? (list ?? []) : (list ?? []).slice(0, SHOWN_BACKUPS)
+  return (
+    <Section title="Backups">
+      <div data-no-renew className="max-w-xl space-y-3 rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200">
+        {!canManage ? (
+          <p className="text-sm text-slate-600">
+            Backups are made and restored by the coach who owns the {FOLDER_NAME} folder in Google Drive.
+          </p>
+        ) : (
+          <>
+            <p className="text-sm text-slate-600">
+              At the end of any day with changes, FlipTurn saves a copy of the team's data to the <strong>Backups</strong> folder in
+              Google Drive. It saves it the next time the app is open, since nothing runs while FlipTurn is closed. End-of-day
+              backups are kept for 90 days.
+            </p>
+            <div className="flex flex-wrap items-center gap-3">
+              <Button
+                onClick={async () => {
+                  setNotice(null)
+                  if (await backups.backUpNow()) setNotice('Backup saved.')
+                }}
+                disabled={busy !== null}
+              >
+                {busy === 'backing-up' ? 'Backing up…' : 'Back up now'}
+              </Button>
+              <span className="text-sm text-slate-500">
+                {list === null ? 'Loading backups…' : list[0] ? `Last backup: ${backupTime(list[0].createdAt)}` : 'No backups yet.'}
+              </span>
+            </div>
+            {notice && <p className="rounded-lg bg-emerald-50 p-2 text-sm text-emerald-900">{notice}</p>}
+            {error && <p className="rounded-lg bg-amber-50 p-2 text-sm text-amber-900">{error}</p>}
+            {shown.length > 0 && (
+              <ul className="divide-y divide-slate-100 border-t border-slate-100">
+                {shown.map((b) => (
+                  <li key={b.id} className="flex items-center gap-3 py-2">
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-sm font-semibold">{backupTime(b.createdAt)}</span>
+                      <span className="block truncate text-xs text-slate-500">{[BACKUP_LABELS[b.kind], b.by].filter(Boolean).join(' · ')}</span>
+                    </span>
+                    <Button variant="secondary" onClick={() => setRestoring(b)} disabled={busy !== null}>
+                      Restore
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {(list?.length ?? 0) > SHOWN_BACKUPS && (
+              <button type="button" className="min-h-11 text-sm font-semibold text-brand-700 underline" onClick={() => setShowAll(!showAll)}>
+                {showAll ? 'Show fewer' : `Show all ${list!.length} backups`}
+              </button>
+            )}
+          </>
+        )}
+      </div>
+      {restoring && (
+        <RestoreSheet
+          backup={restoring}
+          busy={busy === 'restoring'}
+          onRestore={async (backUpFirst) => {
+            setNotice(null)
+            if (await backups.restore(restoring.id, backUpFirst)) {
+              setNotice(`Restored the backup from ${backupTime(restoring.createdAt)}.`)
+              setRestoring(null)
+            }
+          }}
+          onClose={() => !busy && setRestoring(null)}
+        />
+      )}
+    </Section>
+  )
+}
+
+function RestoreSheet({
+  backup,
+  busy,
+  onRestore,
+  onClose,
+}: {
+  backup: BackupInfo
+  busy: boolean
+  onRestore: (backUpFirst: boolean) => void
+  onClose: () => void
+}) {
+  const { backups } = useData()
+  return (
+    <Sheet title="Restore this backup?" onClose={onClose}>
+      <div data-no-renew className="space-y-3">
+        <p className="text-sm text-slate-700">
+          This puts the team's data back to how it was on <strong>{backupTime(backup.createdAt)}</strong>, for every coach.
+        </p>
+        <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">
+          Anything added or changed since then will be lost. Do you want to back up the team's current data first, so you can come
+          back to it?
+        </p>
+        {backups.error && <p className="rounded-lg bg-red-50 p-2 text-sm text-red-900">{backups.error}</p>}
+        <div className="flex flex-col gap-2">
+          <Button onClick={() => onRestore(true)} disabled={busy}>
+            {busy ? 'Restoring…' : 'Back up current data, then restore'}
+          </Button>
+          <Button variant="danger" onClick={() => onRestore(false)} disabled={busy}>
+            Restore without a backup
+          </Button>
+          <Button variant="ghost" onClick={onClose} disabled={busy}>
+            Cancel
+          </Button>
+        </div>
+      </div>
+    </Sheet>
   )
 }
 

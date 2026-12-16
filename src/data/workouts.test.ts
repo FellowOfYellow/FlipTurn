@@ -61,6 +61,8 @@ describe('autoTags', () => {
       'Burpees',
       'Med ball slams',
       'Dryland circuit',
+      'Hanging leg lifts 10',
+      'Worlds Greatest Stretch 4 ea',
       'Weight room',
     ]) {
       expect(autoTags(text), text).toContain('Weights')
@@ -79,6 +81,7 @@ describe('autoTags', () => {
       'Sit on the bench, then dive start off the blocks',
       '100 superman glide drill',
       'Group A/B rows',
+      '4x 50 drill, catch up down, finger tip back',
     ]) {
       expect(autoTags(text), text).not.toContain('Weights')
     }

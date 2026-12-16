@@ -53,7 +53,7 @@ export const WEIGHTS_TERMS: string[] = [
   'skull crusher', 'tricep pushdown', 'triceps pushdown', 'tricep kickback', 'triceps kickback',
   'chest fly', 'db fly', 'dumbbell fly', 'pec fly', 'cable fly', 'cable crossover',
   'lateral raise', 'side raise', 'front raise', 'rear delt fly', 'reverse fly', 'rear delt raise',
-  'y raise', 't raise', 'w raise', 'ytw', 'ytws', 'iytw', 'scaption', 'shrug',
+  'y raise', 't raise', 'w raise', 'ytw', 'iytw', 'ity', 'iyt', 'scaption', 'shrug',
 
   // Pull
   'pull up', 'pullup', 'chin up', 'chinup', 'assisted pull up', 'negative pull up', 'flexed arm hang',
@@ -73,9 +73,9 @@ export const WEIGHTS_TERMS: string[] = [
 
   // Core
   'plank', 'front plank', 'side plank', 'forearm plank', 'high plank', 'plank jack', 'plank shoulder tap',
-  'shoulder tap', 'plank up down', 'up down', 'sit up', 'situp', 'crunch', 'bicycle crunch',
+  'shoulder tap', 'plank up down', 'sit up', 'situp', 'crunch', 'bicycle crunch',
   'reverse crunch', 'oblique crunch', 'v up', 'v sit', 'tuck up', 'jackknife', 'jack knife',
-  'leg raise', 'hanging leg raise', 'knee raise', 'hanging knee raise',
+  'leg raise', 'leg lift', 'hanging leg raise', 'hanging leg lift', 'knee raise', 'hanging knee raise',
   'toes to bar', 'toe touch', 'russian twist', 'hollow hold', 'hollow body', 'hollow rock',
   'superman hold', 'arch hold', 'bird dog', 'dead bug', 'pallof press', 'ab wheel', 'ab rollout',
   'rollout', 'windshield wiper', 'woodchop', 'wood chop', 'heel tap', 'l sit', 'boat hold', 'boat pose',
@@ -84,6 +84,6 @@ export const WEIGHTS_TERMS: string[] = [
 
   // Stretching and mobility done on deck
   'stretch band', 'band stretch', 'hip flexor stretch', 'pigeon stretch', 'world greatest stretch',
-  "world's greatest stretch", 'cat cow', 'thoracic rotation', 'shoulder dislocate',
+  "world's greatest stretch", 'worlds greatest stretch', 'cat cow', 'thoracic rotation', 'shoulder dislocate',
   'arm circle', 'leg swing', 'band dislocate',
 ]

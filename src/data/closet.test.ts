@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { lendGear, setGearQuantity } from './actions'
 import { bagsBySwimmerState, giveBag, missingPieces, newBag, overLimit, returnBag, saveClosetRecord, swapBagPiece, swapCandidates } from './closet'
-import { withSwimmerDefaults } from './merge'
+import { mergeData, withSwimmerDefaults } from './merge'
 import { summarizeGear } from './gear'
 import { emptyData } from './localStore'
 
@@ -81,6 +81,16 @@ describe('handing out gear bags', () => {
     expect(data.bags[0].givenOn).toBe('2026-11-30')
     data = saveClosetRecord('bags', { ...data.bags[0], swimmerId: 's2' })(data)
     expect(data.bags[0].givenOn).toBeNull()
+  })
+
+  it('keeps an edit to a lent-out bag when the older Drive copy syncs back', () => {
+    const start = setup()
+    let data = saveClosetRecord('bags', { ...start.bag, swimmerId: 's1' })(start.data)
+    data = giveBag(start.bag.id, '2026-11-30')(data)
+    const onDrive = { ...data, bags: data.bags.map((b) => ({ ...b, updatedAt: b.updatedAt - 1000 })) }
+    data = saveClosetRecord('bags', { ...data.bags[0], finNumber: '42', notes: 'New strap' })(data)
+    const merged = mergeData(data, onDrive)
+    expect(merged.bags[0]).toMatchObject({ finNumber: '42', notes: 'New strap', swimmerId: 's1', givenOn: '2026-11-30' })
   })
 })
 

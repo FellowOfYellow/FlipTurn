@@ -74,38 +74,84 @@ function SaveFooter({ onSave, onDelete, onClose, canSave = true }: { onSave: () 
   )
 }
 
-export function GearBags() {
+// The sheet for adding or editing one gear bag. Works the same for a bag
+// that's free, assigned, or already with its swimmer.
+export function BagEditor({ bag, onClose }: { bag: Draft<GearBag>; onClose: () => void }) {
   const { data, update } = useData()
-  const [editing, setEditingRaw] = useState<Draft<GearBag> | null>(null)
+  const [editing, setEditingRaw] = useState<Draft<GearBag>>(bag)
   // Other bags changed by "Switch with other bag", saved together with this one.
   const [pending, setPending] = useState<Map<string, GearBag>>(new Map())
-  const setEditing = (bag: Draft<GearBag> | null) => {
-    if (!bag || bag.id !== editing?.id) setPending(new Map())
-    setEditingRaw(bag)
-  }
-  const [query, setQuery] = useState('')
-  const swimmers = new Map(data.swimmers.filter((s) => !s.deleted).map((s) => [s.id, s]))
   const all = sortBags(data.bags ?? [])
-  // Handed-over bags live under Lent out until they come back; a search still
-  // finds them so they can be edited.
-  const isOut = (b: GearBag) => Boolean(b.givenOn && b.swimmerId && swimmers.has(b.swimmerId))
-  const outCount = all.filter(isOut).length
-  const bags = all.filter((b) => {
-    const who = b.swimmerId && swimmers.get(b.swimmerId)
-    if (!query && isOut(b)) return false
-    return `${b.number} ${who ? swimmerLabel(who) : ''} ${b.notes}`.toLowerCase().includes(query.toLowerCase())
-  })
-  const isNew = editing && !all.some((b) => b.id === editing.id)
+  const isNew = !all.some((b) => b.id === editing.id)
   // The data as it will be once the pending switches are saved.
   const working: AppData = pending.size ? { ...data, bags: (data.bags ?? []).map((b) => pending.get(b.id) ?? b) } : data
-  const blocked = editing ? overLimit(working, editing) : []
+  const blocked = overLimit(working, editing)
   const swap = (piece: BagPiece, otherId: string) => {
     const other = working.bags.find((b) => b.id === otherId)
-    if (!editing || !other) return
+    if (!other) return
     const [mine, theirs] = swapBagPiece(editing, other, piece)
     setPending(new Map(pending).set(theirs.id, theirs))
     setEditingRaw(mine)
   }
+  const swimmers = new Map(data.swimmers.filter((s) => !s.deleted).map((s) => [s.id, s]))
+  const saved = all.find((b) => b.id === editing.id)
+  const withSwimmer = Boolean(saved?.givenOn && saved.swimmerId && swimmers.has(saved.swimmerId))
+  const changesHands = withSwimmer && editing.swimmerId !== saved?.swimmerId
+  return (
+    <Sheet
+      title={isNew ? 'New gear bag' : `Bag ${editing.number}`}
+      onClose={onClose}
+      footer={
+        <SaveFooter
+          canSave={blocked.length === 0}
+          onClose={onClose}
+          onSave={() => update((d) => [...pending.values()].reduce((acc, b) => saveClosetRecord('bags', b)(acc), saveClosetRecord('bags', editing)(d)))}
+          onDelete={isNew ? undefined : () => update(deleteClosetRecord('bags', editing.id))}
+        />
+      }
+    >
+      {withSwimmer && saved && !changesHands && (
+        <p className="mb-3 rounded-xl bg-slate-50 p-3 text-sm text-slate-600">
+          With {swimmerLabel(swimmers.get(saved.swimmerId!)!)} since {formatDate(saved.givenOn!)}. Changes here keep it lent out.
+        </p>
+      )}
+      {changesHands && (
+        <p className="mb-3 rounded-xl bg-amber-50 p-3 text-sm text-amber-900">
+          Saving moves this bag {editing.swimmerId ? 'to a new swimmer' : 'off its swimmer'}, so it comes off Lent out{editing.swimmerId ? ' and shows under Bags to hand out' : ''}.
+        </p>
+      )}
+      <BagForm bag={editing} data={working} onChange={setEditingRaw} onSwap={swap} />
+      {pending.size > 0 && (
+        <p className="mt-3 rounded-xl bg-brand-50 p-3 text-sm text-brand-900">
+          Save to also update {[...pending.values()].map((b) => `Bag ${b.number || '?'}`).join(' and ')}.
+        </p>
+      )}
+      {isFreeBag(data, editing) && <Recommendations bag={editing} onPick={(m) => setEditingRaw(assignToBag(editing, m))} />}
+      {blocked.length > 0 && (
+        <p className="mt-3 rounded-xl bg-red-50 p-3 text-sm text-red-800">
+          Not enough {blocked.join(', ')} in Inventory. Pick something else, or raise the total in Inventory first.
+        </p>
+      )}
+    </Sheet>
+  )
+}
+
+export function GearBags() {
+  const { data } = useData()
+  const [editing, setEditing] = useState<Draft<GearBag> | null>(null)
+  const [query, setQuery] = useState('')
+  const [showOut, setShowOut] = useState(false)
+  const swimmers = new Map(data.swimmers.filter((s) => !s.deleted).map((s) => [s.id, s]))
+  const all = sortBags(data.bags ?? [])
+  // Handed-over bags live under Lent out until they come back. "Show lent
+  // out" or a search brings them back here so they can be edited.
+  const isOut = (b: GearBag) => Boolean(b.givenOn && b.swimmerId && swimmers.has(b.swimmerId))
+  const outCount = all.filter(isOut).length
+  const bags = all.filter((b) => {
+    const who = b.swimmerId && swimmers.get(b.swimmerId)
+    if (!query && !showOut && isOut(b)) return false
+    return `${b.number} ${who ? swimmerLabel(who) : ''} ${b.notes}`.toLowerCase().includes(query.toLowerCase())
+  })
   const bagRoom = roomForBag(data, '').get('gearBag') ?? 0
   const bagTotal = data.gear.find((g) => g.id === 'gearBag' && !g.deleted)?.quantity ?? 0
   const missingCount = all.filter((b) => missingPieces(b).length > 0).length
@@ -128,10 +174,16 @@ export function GearBags() {
       )}
       <SwimmersWithoutBags bags={all} onOpenBag={setEditing} />
       {all.length > 6 && <input className={`${inputClass} mb-3`} placeholder="Search bag number, swimmer or notes" value={query} onChange={(e) => setQuery(e.target.value)} />}
+      {outCount > 0 && !query && (
+        <label className="mb-3 flex min-h-11 items-center gap-3 text-sm text-slate-700">
+          <input type="checkbox" className="size-5 accent-brand-700" checked={showOut} onChange={(e) => setShowOut(e.target.checked)} />
+          Show the {outCount} lent out bag{outCount === 1 ? '' : 's'} too
+        </label>
+      )}
       {all.length === 0 ? (
         <EmptyState>No gear bags yet. Add one, or import your gear spreadsheet.</EmptyState>
       ) : bags.length === 0 && !query ? (
-        <EmptyState>Every bag is lent out. They come back here when marked Returned.</EmptyState>
+        <EmptyState>Every bag is lent out. Tick the box above or tap a bag under Lent out to edit it.</EmptyState>
       ) : (
         <ul className="grid gap-2 md:grid-cols-2">
           {bags.map((b) => {
@@ -149,33 +201,7 @@ export function GearBags() {
           })}
         </ul>
       )}
-      {editing && (
-        <Sheet
-          title={isNew ? 'New gear bag' : `Bag ${editing.number}`}
-          onClose={() => setEditing(null)}
-          footer={
-            <SaveFooter
-              canSave={blocked.length === 0}
-              onClose={() => setEditing(null)}
-              onSave={() => update((d) => [...pending.values()].reduce((acc, b) => saveClosetRecord('bags', b)(acc), saveClosetRecord('bags', editing)(d)))}
-              onDelete={isNew ? undefined : () => update(deleteClosetRecord('bags', editing.id))}
-            />
-          }
-        >
-          <BagForm bag={editing} data={working} onChange={setEditingRaw} onSwap={swap} />
-          {pending.size > 0 && (
-            <p className="mt-3 rounded-xl bg-brand-50 p-3 text-sm text-brand-900">
-              Save to also update {[...pending.values()].map((b) => `Bag ${b.number || '?'}`).join(' and ')}.
-            </p>
-          )}
-          {isFreeBag(data, editing) && <Recommendations bag={editing} onPick={(m) => setEditing(assignToBag(editing, m))} />}
-          {blocked.length > 0 && (
-            <p className="mt-3 rounded-xl bg-red-50 p-3 text-sm text-red-800">
-              Not enough {blocked.join(', ')} in Inventory. Pick something else, or raise the total in Inventory first.
-            </p>
-          )}
-        </Sheet>
-      )}
+      {editing && <BagEditor key={editing.id} bag={editing} onClose={() => setEditing(null)} />}
     </Section>
   )
 }

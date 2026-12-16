@@ -1,8 +1,8 @@
 // Brings workouts in from a spreadsheet with one row per piece:
 //   Date | Workout | Type | Set
 // Rows with the same date and workout name become one workout, in sheet order.
-// Type is Warm up, Set or Cool down. A row with no workout name only adds the
-// piece to Saved pieces. Pieces whose text is already saved are reused, and a
+// Type is Warm up, Set or Cool down; Dryland or Weights is a set tagged
+// Weights. A row with no workout name only adds the piece to Saved pieces. Pieces whose text is already saved are reused, and a
 // workout that already exists (same name and date) is skipped, so importing the
 // same file twice makes no copies.
 
@@ -14,6 +14,8 @@ import { liveBlocks, liveWorkouts, type BlockDraft, type WorkoutDraft } from './
 export interface ImportPiece {
   kind: BlockKind
   text: string
+  // Tags the Type column asked for, such as Weights for a "Dryland" row.
+  tags?: string[]
 }
 
 export interface ImportWorkout {
@@ -40,6 +42,12 @@ export function parseKind(value: unknown): BlockKind {
   if (t.startsWith('warmup') || t === 'warm') return 'warmup'
   if (t.startsWith('cooldown') || t.startsWith('warmdown') || t === 'cool') return 'cooldown'
   return 'set'
+}
+
+// A Type of Weights, Dryland, Lift or Strength tags the piece as Weights even
+// when its text names no exercise the app knows.
+export function typeTags(value: unknown): string[] {
+  return /weight|dryland|lift|strength|gym|plyo/.test(norm(value)) ? ['Weights'] : []
 }
 
 // Accepts 2026-11-16, 11/16/2026, 11/16/26 or an Excel date number.
@@ -92,7 +100,8 @@ function plan(sheet: Sheet, headerRow: number, cols: Record<'typeCol' | 'setCol'
     const row = sheet.rows[r] ?? []
     const body = text(row[cols.setCol])
     if (!body) continue
-    const piece = { kind: parseKind(row[cols.typeCol]), text: body }
+    const tags = typeTags(row[cols.typeCol])
+    const piece: ImportPiece = { kind: parseKind(row[cols.typeCol]), text: body, ...(tags.length ? { tags } : {}) }
     const name = cols.nameCol >= 0 ? text(row[cols.nameCol]) : ''
     if (!name) {
       loose.push(piece)
@@ -147,7 +156,7 @@ export const applyWorkoutImport =
       if (!id) {
         id = newId()
         ids.set(key, id)
-        blocks.push({ id, kind: p.kind, text: p.text, addedTags: [], removedTags: [], createdOn: on ?? today() })
+        blocks.push({ id, kind: p.kind, text: p.text, addedTags: p.tags ?? [], removedTags: [], createdOn: on ?? today() })
       }
       return id
     }

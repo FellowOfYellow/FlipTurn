@@ -44,6 +44,51 @@ describe('autoTags', () => {
     expect(autoTags('Rest 1:30, total 2000')).not.toContain('Long distance')
   })
 
+  it('tags dryland exercises as Weights without the word "weights"', () => {
+    for (const text of [
+      '3x10 lunges',
+      'Walking Lunges 2x20',
+      'Push-ups x 15',
+      'pushups',
+      '10 push ups',
+      'Pull-ups 3 sets',
+      'Goblet squat 3x8',
+      'DB bench 3x10',
+      'RDLs 3x8 @ 95 lbs',
+      'KB swings',
+      'plank 1:00, side planks 30s each',
+      'Box jumps x 10',
+      'Burpees',
+      'Med ball slams',
+      'Dryland circuit',
+      'Weight room',
+    ]) {
+      expect(autoTags(text), text).toContain('Weights')
+    }
+  })
+
+  it('keeps swim words that sound like lifting as swim sets', () => {
+    for (const text of [
+      '4x100 pull with buoy',
+      'Streamline jump from deck',
+      'Push off the wall in streamline',
+      '8x50 fly kick',
+      '200 back, flutter kick on your back',
+      'Clean turns, chin tucked',
+      'Lift your head to breathe every 3',
+      'Sit on the bench, then dive start off the blocks',
+      '100 superman glide drill',
+      'Group A/B rows',
+    ]) {
+      expect(autoTags(text), text).not.toContain('Weights')
+    }
+  })
+
+  it('reads lifting counts as reps, not sprints', () => {
+    expect(autoTags('3x25 push-ups')).toEqual(['Weights'])
+    expect(autoTags('4x50 free, then 3x10 squats')).toEqual(expect.arrayContaining(['Free', 'Sprint', 'Weights']))
+  })
+
   it('adds custom tags from their keywords', () => {
     const custom: CustomTag[] = [{ id: 't', updatedAt: 0, name: 'Pull', keywords: parseKeywords('pull buoy, Buoy') }]
     expect(autoTags('200 with a pull buoy', custom)).toContain('Pull')

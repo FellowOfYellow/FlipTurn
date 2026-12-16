@@ -1,4 +1,5 @@
 import type { CustomTag } from './types'
+import { WEIGHTS_TERMS } from './weightsWords'
 
 // Works out a block's tags from its text, as the coach types. Words match whole
 // words only, so "backyard" never counts as Backstroke.
@@ -16,6 +17,7 @@ export const BUILT_IN_TAGS = [
   'Sprint',
   'Long distance',
   'Dives',
+  'Weights',
   'Your choice',
 ] as const
 
@@ -59,6 +61,21 @@ function hasPhrase(text: string, phrase: string): boolean {
   return new RegExp(`(?<![\\w'])${words}(?![\\w'])`, 'i').test(text)
 }
 
+// One pattern for every weights term. Spaces inside a term also match a hyphen
+// or nothing ("push up", "push-up", "pushup"), and a plural s or es is allowed.
+const WEIGHTS = new RegExp(
+  String.raw`(?<![\w'])(?:${[...new Set(WEIGHTS_TERMS.map((t) => t.trim().toLowerCase()))]
+    .sort((a, b) => b.length - a.length)
+    .map((t) => t.split(/\s+/).map(escape).join(String.raw`[\s-]*`))
+    .join('|')})(?:s|es)?(?![\w'])`,
+  'i',
+)
+
+export const isWeights = (text: string) => WEIGHTS.test(text)
+
+// Words that show a piece has swimming in it, not only dryland.
+const SWIM_WORDS = /(?<![\w'])(?:swim|kick|pull|drill|free|freestyle|back|backstroke|breast|breaststroke|fly|butterfly|im|choice|yards?|yds?|meters?|metres?|laps?)(?![\w'])/i
+
 const UNIT = String.raw`(?:\s*(?:m|y|yd|yds|yards?|meters?|metres?))?`
 // "50 back", "4x50 back", "4 x 50y fly", "100s free", "400 easy free"
 const AFTER_DISTANCE = new RegExp(
@@ -88,11 +105,15 @@ export function autoTags(text: string, custom: CustomTag[] = []): string[] {
     if (words.some((w) => hasPhrase(text, w))) tags.add(tag)
   }
   for (const m of text.matchAll(AFTER_DISTANCE)) tags.add(SHORT_STROKES[m[1].toLowerCase()])
+  const weights = isWeights(text)
+  if (weights) tags.add('Weights')
   // IM covers all four strokes.
   if (hasPhrase(text, 'im') || hasPhrase(text, 'individual medley')) {
     for (const tag of ['Butterfly', 'Backstroke', 'Breaststroke', 'Free']) tags.add(tag)
   }
-  for (const { reps, distance } of distances(text)) {
+  // "3x25 push-ups" is a lifting count, not a sprint, unless there is swimming too.
+  const swims = !weights || SWIM_WORDS.test(text)
+  for (const { reps, distance } of swims ? distances(text) : []) {
     if (reps > 1 && (distance === 25 || distance === 50)) tags.add('Sprint')
     if (distance >= 500 && distance <= 10000) tags.add('Long distance')
   }

@@ -74,7 +74,7 @@ export default function ImportWorkouts({ onClose }: { onClose: () => void }) {
       ) : (
         <div className="space-y-4">
           <p className="text-sm text-slate-600">
-            Choose an Excel file with the columns Date, Workout, Type and Set, one row per piece. Type is Warm up, Set or Cool down. Rows with the same date and workout name become one workout. Importing the same file again won’t make copies.
+            Choose an Excel file with the columns Date, Workout, Type and Set, one row per piece. Type is Warm up, Set or Cool down (Dryland or Weights also works, and counts as a set tagged Weights). Rows with the same date and workout name become one workout. Importing the same file again won’t make copies.
           </p>
           <input
             ref={input}

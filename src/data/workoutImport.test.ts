@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import type { Sheet } from '../lib/xlsxGrid'
 import { emptyData } from './localStore'
-import { applyWorkoutImport, parseDate, parseKind, readWorkoutWorkbook } from './workoutImport'
-import { liveBlocks, liveWorkouts, newBlock, workoutBlocks } from './workouts'
+import { applyWorkoutImport, parseDate, parseKind, readWorkoutWorkbook, typeTags } from './workoutImport'
+import { blockTags, liveBlocks, liveWorkouts, newBlock, workoutBlocks } from './workouts'
 
 const sheet = (rows: (string | number | undefined)[][], name = 'Import'): Sheet => ({ name, rows, formulas: new Set() })
 
@@ -54,6 +54,26 @@ describe('workout import', () => {
       ['set', '50 skull'],
     ])
     expect(b.cooldown).toBeNull()
+  })
+
+  it('tags Dryland and Weights rows as Weights sets', () => {
+    expect(typeTags('Dryland')).toEqual(['Weights'])
+    expect(typeTags('Weights')).toEqual(['Weights'])
+    expect(typeTags('Set')).toEqual([])
+    const plan = readWorkoutWorkbook(
+      [
+        sheet([
+          ['Date', 'Workout', 'Type', 'Set'],
+          ['2026-11-17', 'Tuesday', 'Dryland', 'Circuit A x3'],
+          ['2026-11-17', 'Tuesday', 'Set', '3x10 lunges'],
+        ]),
+      ],
+      emptyData(),
+    )
+    const data = applyWorkoutImport(plan)(emptyData())
+    const { sets } = workoutBlocks(data, liveWorkouts(data)[0])
+    expect(sets.map((s) => s.kind)).toEqual(['set', 'set'])
+    expect(sets.map((s) => blockTags(s, []))).toEqual([['Weights'], ['Weights']])
   })
 
   it('makes no copies when the same file is imported again', () => {

@@ -15,7 +15,7 @@ import {
   type GearSummary,
 } from '../data/gear'
 import type { GearBag, GearType, Swimmer } from '../data/types'
-import { GearBags, ShoppingList, Supplies } from './gear/Closet'
+import { BagEditor, GearBags, ShoppingList, Supplies } from './gear/Closet'
 import ImportSheet from './gear/ImportSheet'
 
 const ICONS: Record<GearType, string> = {
@@ -216,6 +216,7 @@ function InventorySheet({
 function BagsToHandOut() {
   const { data, update } = useData()
   const { toGive } = bagsBySwimmerState(data)
+  const [editing, setEditing] = useState<GearBag | null>(null)
   if (toGive.length === 0) return null
   const byId = new Map(data.swimmers.map((s) => [s.id, s]))
   return (
@@ -226,7 +227,7 @@ function BagsToHandOut() {
           return (
             <li key={b.id} className="flex items-center gap-3 rounded-2xl bg-white p-3 shadow-sm ring-1 ring-slate-200">
               <Avatar id={s.id} name={`${s.firstName} ${s.lastName}`} />
-              <div className="min-w-0 flex-1">
+              <button type="button" onClick={() => setEditing(b)} className="min-h-11 min-w-0 flex-1 text-left">
                 <div className="font-semibold">
                   {s.firstName} {s.lastName}
                 </div>
@@ -234,12 +235,14 @@ function BagsToHandOut() {
                   Bag {b.number || '?'}
                   {bagContents(b) && ` · ${bagContents(b)}`}
                 </div>
-              </div>
+                <div className="text-xs font-medium text-brand-700">Tap to edit</div>
+              </button>
               <Button onClick={() => update(giveBag(b.id))}>Gave bag</Button>
             </li>
           )
         })}
       </ul>
+      {editing && <BagEditor key={editing.id} bag={editing} onClose={() => setEditing(null)} />}
     </Section>
   )
 }
@@ -247,6 +250,7 @@ function BagsToHandOut() {
 function LentOut({ swimmers, onReturn, onReturnBag }: { swimmers: Swimmer[]; onReturn: (loanId: string) => void; onReturnBag: (bagId: string) => void }) {
   const { data } = useData()
   const [query, setQuery] = useState('')
+  const [editingBag, setEditingBag] = useState<GearBag | null>(null)
   const loans = openLoans(data.loans)
   const { given } = bagsBySwimmerState(data)
   const gearById = new Map(data.gear.map((g) => [g.id, g]))
@@ -281,11 +285,11 @@ function LentOut({ swimmers, onReturn, onReturnBag }: { swimmers: Swimmer[]; onR
               <ul className="divide-y divide-slate-100">
                 {bags.map((bag) => (
                   <li key={bag.id} className="flex items-center justify-between gap-3 py-1.5">
-                    <div>
+                    <button type="button" onClick={() => setEditingBag(bag)} className="min-h-11 min-w-0 flex-1 text-left">
                       <div className="text-sm font-medium">Gear bag {bag.number || '?'}</div>
                       {bagContents(bag) && <div className="text-xs text-slate-500">{bagContents(bag)}</div>}
-                      <div className="text-xs text-slate-500">Since {formatDate(bag.givenOn!)}</div>
-                    </div>
+                      <div className="text-xs text-slate-500">Since {formatDate(bag.givenOn!)} · <span className="font-medium text-brand-700">Tap to edit</span></div>
+                    </button>
                     <Button variant="secondary" onClick={() => onReturnBag(bag.id)}>Returned</Button>
                   </li>
                 ))}
@@ -306,6 +310,7 @@ function LentOut({ swimmers, onReturn, onReturnBag }: { swimmers: Swimmer[]; onR
           ))}
         </ul>
       )}
+      {editingBag && <BagEditor key={editingBag.id} bag={editingBag} onClose={() => setEditingBag(null)} />}
     </Section>
   )
 }
